@@ -2,13 +2,19 @@ package com.hssdade.light
 
 import android.Manifest
 import android.app.Activity
-import android.content.ClipData
+import androidx.core.view.WindowCompat
+import android.annotation.SuppressLint
+import android.app.DatePickerDialog
+import android.app.TimePickerDialog
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.location.Geocoder
+import android.location.Location
+import android.location.LocationManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -20,6 +26,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -27,12 +34,10 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -43,700 +48,2199 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.OffsetMapping
+import androidx.compose.ui.text.input.TransformedText
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
-import androidx.core.view.WindowCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.hssdade.light.data.*
 import com.hssdade.light.pdf.BusinessReportPdf
 import com.hssdade.light.pdf.QuotePdf
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
-import java.net.URLEncoder
 import java.text.NumberFormat
 import java.text.SimpleDateFormat
-import java.util.*
+import java.util.Calendar
+import java.util.Date
+import java.util.Locale
 import kotlin.math.roundToInt
 
 class MainActivity : ComponentActivity() {
+    private var sharedTextState = mutableStateOf("")
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val db = AppDatabase.getInstance(applicationContext)
+        val db = AppDatabase.get(this)
+        sharedTextState.value = extractIncomingText(intent)
         setContent {
-            ApexBidApp(db)
+            ApexBidApp(
+                db = db,
+                initialSharedMessage = sharedTextState.value,
+                onClearSharedMessage = { sharedTextState.value = "" }
+            )
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        val incoming = extractIncomingText(intent)
+        if (incoming.isNotBlank()) {
+            sharedTextState.value = incoming
+        }
+    }
+
+    private fun extractIncomingText(intent: Intent?): String {
+        if (intent == null) return ""
+        return when (intent.action) {
+            Intent.ACTION_SEND -> {
+                val subject = intent.getStringExtra(Intent.EXTRA_SUBJECT)
+                    ?: intent.getStringExtra(Intent.EXTRA_TITLE)
+                    ?: ""
+                val body = intent.getStringExtra(Intent.EXTRA_TEXT).orEmpty()
+                listOf(subject.trim(), body.trim()).filter { it.isNotEmpty() }.joinToString("\n")
+            }
+            Intent.ACTION_PROCESS_TEXT -> {
+                intent.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT)?.toString()?.trim().orEmpty()
+            }
+            else -> ""
         }
     }
 }
 
-private enum class AppTab(val en: String, val es: String, val icon: ImageVector) {
-    HOME("Home", "Inicio", Icons.Default.Home),
-    SCHEDULE("Schedule", "Agenda", Icons.Default.Event),
-    ESTIMATE("Estimate", "Cotizar", Icons.Default.Calculate),
-    QUOTES("Quotes", "Historial", Icons.Default.History),
-    INVOICES("Invoices", "Facturas", Icons.Default.ReceiptLong),
-    CLIENTS("Clients", "Clientes", Icons.Default.People),
-    BUSINESS("Business", "Negocio", Icons.Default.BarChart),
-    SETTINGS("Settings", "Ajustes", Icons.Default.Settings)
-}
+fun tr(lang: String, en: String, es: String): String = if (lang == "es") es else en
 
-private data class SelectedServiceLine(
-    val service: ElectricalServiceItem,
-    val qty: Double = 1.0,
-    val customHours: Double = service.hours,
-    val customMaterials: Double = service.materials,
-    val customAdjustment: Double = 0.0
-)
-
-private fun tr(lang: String, en: String, es: String): String = if (lang == "es") es else en
-
-private fun isDarkThemeActive(themeMode: String): Boolean {
+fun isDarkThemeActive(themeMode: String): Boolean {
     return when (themeMode) {
         "dark" -> true
         "light" -> false
         else -> {
-            val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
-            hour >= 18 || hour < 6
+            val cal = Calendar.getInstance()
+            val minutesOfDay = cal.get(Calendar.HOUR_OF_DAY) * 60 + cal.get(Calendar.MINUTE)
+            minutesOfDay >= 18 * 60 + 30 || minutesOfDay < 6 * 60 + 30
         }
     }
 }
 
-private fun stepQuarterHour(currentHours: Double, delta: Double): Double {
-    val next = ((currentHours + delta) * 4.0).roundToInt() / 4.0
-    return next.coerceAtLeast(0.25)
+fun formatDurationHours(minutes: Int, lang: String): String {
+    val hrs = minutes / 60.0
+    val formatted = if (minutes % 60 == 0) "${minutes / 60}" else "%.1f".format(Locale.US, hrs)
+    return if (lang == "es") "$formatted h" else "$formatted hr"
 }
 
-private fun formatAddressSuggestion(input: String): String {
-    val trimmed = input.trim()
-    if (trimmed.isEmpty()) return ""
-    val dirTokens = setOf("nw", "ne", "sw", "se", "n", "s", "e", "w", "fl", "us", "apt", "ste")
-    return trimmed.split(Regex("\\s+")).joinToString(" ") { part ->
-        val low = part.lowercase()
-        when {
-            low in dirTokens -> part.uppercase()
-            part.any { it.isDigit() } -> part.uppercase()
-            else -> low.replaceFirstChar { it.uppercase() }
+fun formatUsPhoneInput(raw: String): String {
+    val digits = raw.filter { it.isDigit() }.take(10)
+    return when {
+        digits.isEmpty() -> ""
+        digits.length <= 3 -> "(${digits}"
+        digits.length <= 6 -> "(${digits.substring(0, 3)}) ${digits.substring(3)}"
+        else -> "(${digits.substring(0, 3)}) ${digits.substring(3, 6)}-${digits.substring(6)}"
+    }
+}
+
+class UsPhoneVisualTransformation : VisualTransformation {
+    override fun filter(text: AnnotatedString): TransformedText {
+        val digits = text.text.filter { it.isDigit() }.take(10)
+        val formatted = buildString {
+            for (i in digits.indices) {
+                if (i == 0) append('(')
+                if (i == 3) append(") ")
+                if (i == 6) append('-')
+                append(digits[i])
+            }
         }
+
+        val offsetTranslator = object : OffsetMapping {
+            override fun originalToTransformed(offset: Int): Int {
+                val cleanOffset = offset.coerceIn(0, digits.length)
+                return when {
+                    digits.isEmpty() -> 0
+                    cleanOffset <= 3 -> cleanOffset + 1
+                    cleanOffset <= 6 -> cleanOffset + 3
+                    else -> cleanOffset + 4
+                }
+            }
+
+            override fun transformedToOriginal(offset: Int): Int {
+                return when {
+                    offset <= 1 -> 0
+                    offset <= 4 -> (offset - 1).coerceAtMost(digits.length)
+                    offset <= 6 -> 3.coerceAtMost(digits.length)
+                    offset <= 9 -> (offset - 3).coerceAtMost(digits.length)
+                    offset <= 10 -> 6.coerceAtMost(digits.length)
+                    else -> (offset - 4).coerceAtMost(digits.length)
+                }
+            }
+        }
+
+        return TransformedText(AnnotatedString(formatted), offsetTranslator)
+    }
+}
+
+data class ParsedClientMessage(
+    val name: String,
+    val phoneDigits: String,
+    val address: String,
+    val workSummary: String,
+    val scheduledAtMillis: Long,
+    val notes: String
+)
+
+fun looksLikeClientMessageOrAddress(text: String): Boolean {
+    val clean = text.trim()
+    if (clean.length !in 6..450) return false
+    val hasPhone = Regex("""\b\d{3}[\s.-]?\d{3}[\s.-]?\d{4}\b""").containsMatchIn(clean)
+    val hasStreet = Regex(
+        """\b\d{1,6}\s+[A-Za-z0-9\s.#-]{2,40}?\b(?:Street|St|Avenue|Ave|Road|Rd|Boulevard|Blvd|Drive|Dr|Lane|Ln|Court|Ct|Way|Terrace|Ter|Circle|Cir|Place|Pl|Highway|Hwy|Parkway|Pkwy|NW|NE|SW|SE|Calle|Avenida)\b""",
+        RegexOption.IGNORE_CASE
+    ).containsMatchIn(clean)
+    val hasServiceKeyword = Regex(
+        """\b(?:breaker|panel|outlet|gfci|afci|switch|fan|charger|ev|light|recessed|wire|wiring|troubleshoot|estimate|cotizaci[oó]n|electric|el[eé]ctric|mini[\s-]?split|ac|a/c|ma[nñ]ana|tomorrow|hoy|today)\b""",
+        RegexOption.IGNORE_CASE
+    ).containsMatchIn(clean)
+    return hasPhone || hasStreet || hasServiceKeyword
+}
+
+fun parseClientMessageToAppointment(
+    rawText: String,
+    baseDayMillis: Long = System.currentTimeMillis(),
+    existingClients: List<ClientEntity> = emptyList()
+): ParsedClientMessage {
+    val clean = rawText.trim()
+    val lines = clean.lines().map { it.trim() }.filter { it.isNotEmpty() }
+
+    val phoneRegex = Regex("""(?:\+?1[\s.-]?)?\(?(\d{3})\)?[\s.-]?(\d{3})[\s.-]?(\d{4})""")
+    val phoneMatch = phoneRegex.find(clean)
+    var phoneDigits = if (phoneMatch != null) {
+        phoneMatch.groupValues[1] + phoneMatch.groupValues[2] + phoneMatch.groupValues[3]
+    } else {
+        ""
+    }
+
+    val addressRegex = Regex(
+        """\b\d{1,6}\s+[A-Za-z0-9\s.#-]{2,45}?\b(?:Street|St|Avenue|Ave|Road|Rd|Boulevard|Blvd|Drive|Dr|Lane|Ln|Court|Ct|Way|Terrace|Ter|Circle|Cir|Place|Pl|Highway|Hwy|Parkway|Pkwy|Calle|Avenida)\b\.?(?:[,\s]+[A-Za-z\s]{2,25})?(?:[,\s]+(?:FL|Florida|TX|CA|NY|NJ|GA|NC|[A-Z]{2}))?(?:\s+\d{5})?""",
+        RegexOption.IGNORE_CASE
+    )
+    val labeledAddrRegex = Regex("""(?:direcci[oó]n|address|ubicaci[oó]n|location)\s*[:=-]\s*(.+)""", RegexOption.IGNORE_CASE)
+    var extractedAddress = labeledAddrRegex.find(clean)?.groupValues?.get(1)?.trim()
+        ?: addressRegex.find(clean)?.value?.trim()
+        ?: ""
+
+    if (extractedAddress.isBlank() && lines.size == 1 && clean.any { it.isDigit() } && clean.length in 6..90) {
+        extractedAddress = clean
+    }
+
+    val labeledNameRegex = Regex("""(?:nombre|name|cliente|client|soy|me llamo|my name is|this is|i'm|i am)\s*[:=-]?\s*([A-ZÁÉÍÓÚÑa-záéíóúñ]+(?:\s+[A-ZÁÉÍÓÚÑa-záéíóúñ]+){0,2})""", RegexOption.IGNORE_CASE)
+    val nameMatch = labeledNameRegex.find(clean)
+    var extractedName = when {
+        nameMatch != null -> nameMatch.groupValues[1].trim()
+        lines.isNotEmpty() && lines[0].length <= 35 && !lines[0].any { it.isDigit() } -> lines[0]
+        else -> ""
+    }
+
+    if (existingClients.isNotEmpty()) {
+        val matchedByPhone = if (phoneDigits.length == 10) {
+            existingClients.find { it.phone.filter { d -> d.isDigit() }.endsWith(phoneDigits) }
+        } else null
+
+        val matchedByAddress = if (extractedAddress.isNotBlank()) {
+            existingClients.find {
+                it.address.isNotBlank() && (
+                    it.address.contains(extractedAddress, ignoreCase = true) ||
+                    extractedAddress.contains(it.address, ignoreCase = true)
+                )
+            }
+        } else null
+
+        val matchedByName = if (extractedName.isNotBlank()) {
+            existingClients.find { it.name.equals(extractedName, ignoreCase = true) }
+        } else null
+
+        val matched = matchedByPhone ?: matchedByAddress ?: matchedByName
+        if (matched != null) {
+            if (extractedName.isBlank()) extractedName = matched.name
+            if (phoneDigits.isBlank()) phoneDigits = matched.phone.filter { it.isDigit() }.take(10)
+            if (extractedAddress.isBlank()) extractedAddress = matched.address
+        }
+    }
+
+    val cal = Calendar.getInstance().apply {
+        timeInMillis = baseDayMillis
+        set(Calendar.HOUR_OF_DAY, 9)
+        set(Calendar.MINUTE, 0)
+        set(Calendar.SECOND, 0)
+        set(Calendar.MILLISECOND, 0)
+    }
+
+    val lower = clean.lowercase()
+    when {
+        lower.contains("pasado mañana") || lower.contains("day after tomorrow") -> cal.add(Calendar.DAY_OF_YEAR, 2)
+        lower.contains("mañana") || lower.contains("tomorrow") -> cal.add(Calendar.DAY_OF_YEAR, 1)
+        lower.contains("hoy") || lower.contains("today") -> { }
+        else -> {
+            val dayMap = listOf(
+                listOf("lunes", "monday") to Calendar.MONDAY,
+                listOf("martes", "tuesday") to Calendar.TUESDAY,
+                listOf("miércoles", "miercoles", "wednesday") to Calendar.WEDNESDAY,
+                listOf("jueves", "thursday") to Calendar.THURSDAY,
+                listOf("viernes", "friday") to Calendar.FRIDAY,
+                listOf("sábado", "sabado", "saturday") to Calendar.SATURDAY,
+                listOf("domingo", "sunday") to Calendar.SUNDAY
+            )
+            for ((keywords, targetDow) in dayMap) {
+                if (keywords.any { lower.contains(it) }) {
+                    val currentDow = cal.get(Calendar.DAY_OF_WEEK)
+                    var diff = targetDow - currentDow
+                    if (diff <= 0) diff += 7
+                    cal.add(Calendar.DAY_OF_YEAR, diff)
+                    break
+                }
+            }
+        }
+    }
+
+    val timeRegex = Regex("""\b(\d{1,2})(?::(\d{2}))?\s*(am|pm|a\.m\.|p\.m\.)\b""", RegexOption.IGNORE_CASE)
+    val time24Regex = Regex("""(?:a las|at|hora|time)\s*[:=-]?\s*(\d{1,2}):(\d{2})""", RegexOption.IGNORE_CASE)
+    val tMatch = timeRegex.find(clean)
+    if (tMatch != null) {
+        var h = tMatch.groupValues[1].toIntOrNull() ?: 9
+        val m = tMatch.groupValues[2].toIntOrNull() ?: 0
+        val ampm = tMatch.groupValues[3].lowercase()
+        if (ampm.startsWith("p") && h < 12) h += 12
+        if (ampm.startsWith("a") && h == 12) h = 0
+        cal.set(Calendar.HOUR_OF_DAY, h.coerceIn(0, 23))
+        cal.set(Calendar.MINUTE, m.coerceIn(0, 59))
+    } else {
+        val t24 = time24Regex.find(clean)
+        if (t24 != null) {
+            val h = t24.groupValues[1].toIntOrNull() ?: 9
+            val m = t24.groupValues[2].toIntOrNull() ?: 0
+            cal.set(Calendar.HOUR_OF_DAY, h.coerceIn(0, 23))
+            cal.set(Calendar.MINUTE, m.coerceIn(0, 59))
+        }
+    }
+
+    var summary = clean
+    if (phoneMatch != null) summary = summary.replace(phoneMatch.value, "")
+    if (extractedAddress.isNotBlank()) summary = summary.replace(extractedAddress, "")
+    summary = summary
+        .replace(Regex("""\s+"""), " ")
+        .trim(' ', ',', '.', '-', ':', ';')
+
+    return ParsedClientMessage(
+        name = extractedName,
+        phoneDigits = phoneDigits,
+        address = extractedAddress,
+        workSummary = summary.ifBlank { "Electrical service visit" },
+        scheduledAtMillis = cal.timeInMillis,
+        notes = "Imported from message"
+    )
+}
+
+private fun requiredRuntimePermissions(): Array<String> {
+    val perms = mutableListOf(
+        Manifest.permission.CAMERA,
+        Manifest.permission.ACCESS_COARSE_LOCATION,
+        Manifest.permission.ACCESS_FINE_LOCATION,
+        Manifest.permission.READ_CONTACTS
+    )
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        perms.add(Manifest.permission.READ_MEDIA_IMAGES)
+    } else {
+        perms.add(Manifest.permission.READ_EXTERNAL_STORAGE)
+        if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.P) {
+            perms.add(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+        }
+    }
+    return perms.toTypedArray()
+}
+
+private fun openAppSystemSettings(context: Context) {
+    val intent = Intent(
+        Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+        Uri.fromParts("package", context.packageName, null)
+    ).apply {
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
+    context.startActivity(intent)
+}
+
+@Composable
+fun ApexBidLogo(size: Dp = 40.dp) {
+    val logoShape = RoundedCornerShape(size * 0.22f)
+    Box(
+        modifier = Modifier
+            .size(size)
+            .clip(logoShape)
+            .background(Color(0xFF0F4761)),
+        contentAlignment = Alignment.Center
+    ) {
+        Image(
+            painter = painterResource(id = R.drawable.apexbid_icon),
+            contentDescription = "ApexBid Logo",
+            contentScale = ContentScale.Crop,
+            modifier = Modifier
+                .fillMaxSize()
+                .scale(1.14f)
+        )
     }
 }
 
 @Composable
-private fun ApexBidTheme(darkTheme: Boolean, content: @Composable () -> Unit) {
-    val lightColors = lightColorScheme(
-        primary = Color(0xFF12394B),
-        onPrimary = Color.White,
-        primaryContainer = Color(0xFFD7ECF2),
-        onPrimaryContainer = Color(0xFF0A2430),
-        secondary = Color(0xFF2A8573),
-        onSecondary = Color.White,
-        secondaryContainer = Color(0xFFD5F0EA),
-        onSecondaryContainer = Color(0xFF0B362D),
-        background = Color(0xFFF6F9FB),
-        onBackground = Color(0xFF13202A),
-        surface = Color(0xFFFFFFFF),
-        onSurface = Color(0xFF13202A),
-        surfaceVariant = Color(0xFFE7EFF4),
-        onSurfaceVariant = Color(0xFF425464),
-        outline = Color(0xFF8FA3B3),
-        outlineVariant = Color(0xFFCBD8E1)
-    )
-    val darkColors = darkColorScheme(
-        primary = Color(0xFF69C6E0),
-        onPrimary = Color(0xFF062532),
-        primaryContainer = Color(0xFF164357),
-        onPrimaryContainer = Color(0xFFD7ECF2),
-        secondary = Color(0xFF56C9B1),
-        onSecondary = Color(0xFF042B23),
-        secondaryContainer = Color(0xFF164A40),
-        onSecondaryContainer = Color(0xFFD5F0EA),
-        background = Color(0xFF0D161C),
-        onBackground = Color(0xFFE6EEF3),
-        surface = Color(0xFF142129),
-        onSurface = Color(0xFFE6EEF3),
-        surfaceVariant = Color(0xFF1E303B),
-        onSurfaceVariant = Color(0xFFB6C7D4),
-        outline = Color(0xFF647B8C),
-        outlineVariant = Color(0xFF2E4351)
-    )
-    MaterialTheme(
-        colorScheme = if (darkTheme) darkColors else lightColors,
-        content = content
-    )
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-fun ApexBidApp(db: AppDatabase) {
+fun ApexBidApp(
+    db: AppDatabase,
+    initialSharedMessage: String = "",
+    onClearSharedMessage: () -> Unit = {}
+) {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
     val configuration = LocalConfiguration.current
-    val isWideScreen = configuration.screenWidthDp >= 720
+    val isTabletLandscape = configuration.screenWidthDp >= 600
 
-    val settingsFlow by db.settingsDao().observeSettings().collectAsState(initial = null)
-    val settings = settingsFlow ?: AppSettingsEntity()
-    val lang = settings.languageCode.ifBlank { "en" }
-    val darkTheme = isDarkThemeActive(settings.themeMode)
+    var tab by remember { mutableStateOf(if (initialSharedMessage.isNotBlank()) 1 else 0) }
+    var incomingMessageToParse by remember { mutableStateOf(initialSharedMessage) }
+    var editingQuote by remember { mutableStateOf<QuoteEntity?>(null) }
 
-    val view = LocalView.current
+    LaunchedEffect(initialSharedMessage) {
+        if (initialSharedMessage.isNotBlank()) {
+            incomingMessageToParse = initialSharedMessage
+            tab = 1
+            onClearSharedMessage()
+        }
+    }
+
+    var settings by remember { mutableStateOf(EstimateSettings.load(context)) }
+    val lang = settings.languageCode
+    val useDarkTheme = isDarkThemeActive(settings.themeMode)
+    val view = androidx.compose.ui.platform.LocalView.current
     if (!view.isInEditMode) {
         SideEffect {
             val window = (view.context as Activity).window
-            WindowCompat.getInsetsController(window, view).isAppearanceLightStatusBars = !darkTheme
+            WindowCompat.getInsetsController(window, view).isAppearanceLightStatusBars = !useDarkTheme
         }
     }
-
-    LaunchedEffect(settingsFlow) {
-        if (settingsFlow == null) {
-            db.settingsDao().saveSettings(AppSettingsEntity())
-        }
+    val colorScheme = if (useDarkTheme) {
+        darkColorScheme(
+            primary = Color(0xFF5BC0DE),
+            secondary = Color(0xFF4FD1B5),
+            background = Color(0xFF0E1518),
+            surface = Color(0xFF151F24),
+            surfaceVariant = Color(0xFF1E2D34)
+        )
+    } else {
+        lightColorScheme(
+            primary = Color(0xFF145A72),
+            secondary = Color(0xFF2D8A78)
+        )
     }
 
-    val quotes by db.quoteDao().observeAll().collectAsState(initial = emptyList())
-    val clients by db.clientDao().observeAll().collectAsState(initial = emptyList())
-    val appointments by db.appointmentDao().observeAll().collectAsState(initial = emptyList())
-
-    var currentTab by remember { mutableStateOf(AppTab.HOME) }
-    var prefillClient by remember { mutableStateOf<ClientEntity?>(null) }
-    var prefillAppt by remember { mutableStateOf<AppointmentEntity?>(null) }
-
-    ApexBidTheme(darkTheme = darkTheme) {
-        Scaffold(
-            topBar = {
-                Surface(
-                    color = MaterialTheme.colorScheme.surface,
-                    tonalElevation = 2.dp
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .statusBarsPadding()
-                            .padding(horizontal = 16.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = settings.businessName.ifBlank { "ApexBid" },
-                                style = MaterialTheme.typography.titleLarge,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.primary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Text(
-                                text = tr(lang, "Electrical Estimates & Invoices", "Cotizaciones y Facturas Eléctricas"),
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            FilledTonalIconButton(
-                                onClick = {
-                                    val nextMode = when (settings.themeMode) {
-                                        "auto" -> "light"
-                                        "light" -> "dark"
-                                        else -> "auto"
-                                    }
-                                    scope.launch {
-                                        db.settingsDao().saveSettings(settings.copy(themeMode = nextMode))
-                                    }
-                                },
-                                modifier = Modifier.size(36.dp)
-                            ) {
-                                Icon(
-                                    imageVector = when (settings.themeMode) {
-                                        "dark" -> Icons.Default.DarkMode
-                                        "light" -> Icons.Default.LightMode
-                                        else -> Icons.Default.BrightnessAuto
-                                    },
-                                    contentDescription = "Theme",
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
-
-                            FilledTonalButton(
-                                onClick = {
-                                    val nextLang = if (lang == "en") "es" else "en"
-                                    scope.launch {
-                                        db.settingsDao().saveSettings(settings.copy(languageCode = nextLang))
-                                    }
-                                },
-                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                                modifier = Modifier.height(36.dp)
-                            ) {
-                                Icon(Icons.Default.Language, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text(lang.uppercase(), style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
-                            }
-                        }
-                    }
-                }
-            },
-            bottomBar = {
-                if (!isWideScreen) {
-                    NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
-                        val mobileTabs = listOf(
-                            AppTab.HOME,
-                            AppTab.SCHEDULE,
-                            AppTab.ESTIMATE,
-                            AppTab.QUOTES,
-                            AppTab.INVOICES,
-                            AppTab.CLIENTS,
-                            AppTab.BUSINESS,
-                            AppTab.SETTINGS
-                        )
-                        mobileTabs.forEach { tab ->
-                            NavigationBarItem(
-                                selected = currentTab == tab,
-                                onClick = { currentTab = tab },
-                                icon = { Icon(tab.icon, contentDescription = tab.en) },
-                                label = {
-                                    Text(
-                                        text = if (lang == "es") tab.es else tab.en,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        style = MaterialTheme.typography.labelSmall
-                                    )
-                                },
-                                alwaysShowLabel = false
-                            )
-                        }
-                    }
-                }
-            }
-        ) { innerPadding ->
-            Row(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(innerPadding)
-            ) {
-                if (isWideScreen) {
-                    NavigationRail(
-                        containerColor = MaterialTheme.colorScheme.surface,
-                        header = {
-                            Column(
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                modifier = Modifier.padding(vertical = 8.dp)
-                            ) {
-                                Image(
-                                    painter = painterResource(id = R.drawable.apexbid_icon),
-                                    contentDescription = "Logo",
-                                    modifier = Modifier
-                                        .size(40.dp)
-                                        .clip(RoundedCornerShape(10.dp))
-                                )
-                                Spacer(Modifier.height(4.dp))
-                                Text(
-                                    text = "ApexBid",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.primary
-                                )
-                            }
-                        }
-                    ) {
-                        AppTab.entries.forEach { tab ->
-                            NavigationRailItem(
-                                selected = currentTab == tab,
-                                onClick = { currentTab = tab },
-                                icon = { Icon(tab.icon, contentDescription = tab.en) },
-                                label = { Text(if (lang == "es") tab.es else tab.en, style = MaterialTheme.typography.labelSmall) }
-                            )
-                        }
-                    }
-                }
-
-                Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
-                    when (currentTab) {
-                        AppTab.HOME -> HomeScreen(
-                            quotes = quotes,
-                            appointments = appointments,
-                            clients = clients,
-                            settings = settings,
-                            lang = lang,
-                            onNavigate = { currentTab = it },
-                            onStartQuoteFromAppt = { appt ->
-                                prefillAppt = appt
-                                currentTab = AppTab.ESTIMATE
-                            }
-                        )
-                        AppTab.SCHEDULE -> ScheduleScreen(
-                            db = db,
-                            appointments = appointments,
-                            clients = clients,
-                            quotes = quotes,
-                            settings = settings,
-                            lang = lang,
-                            onCreateQuoteForAppt = { appt ->
-                                prefillAppt = appt
-                                currentTab = AppTab.ESTIMATE
-                            }
-                        )
-                        AppTab.ESTIMATE -> EstimateScreen(
-                            db = db,
-                            clients = clients,
-                            settings = settings,
-                            lang = lang,
-                            prefillClient = prefillClient,
-                            prefillAppt = prefillAppt,
-                            onClearPrefill = {
-                                prefillClient = null
-                                prefillAppt = null
-                            },
-                            onSaved = {
-                                prefillClient = null
-                                prefillAppt = null
-                                currentTab = AppTab.QUOTES
-                            }
-                        )
-                        AppTab.QUOTES -> QuotesHistoryScreen(
-                            db = db,
-                            quotes = quotes,
-                            settings = settings,
-                            lang = lang,
-                            invoicesOnly = false
-                        )
-                        AppTab.INVOICES -> QuotesHistoryScreen(
-                            db = db,
-                            quotes = quotes.filter { it.status == "Facturada" },
-                            settings = settings,
-                            lang = lang,
-                            invoicesOnly = true
-                        )
-                        AppTab.CLIENTS -> ClientsScreen(
-                            db = db,
-                            clients = clients,
-                            lang = lang,
-                            onNewEstimateForClient = { c ->
-                                prefillClient = c
-                                currentTab = AppTab.ESTIMATE
-                            }
-                        )
-                        AppTab.BUSINESS -> BusinessOverviewScreen(
-                            quotes = quotes,
-                            appointments = appointments,
-                            settings = settings,
-                            lang = lang
-                        )
-                        AppTab.SETTINGS -> SettingsScreen(
-                            db = db,
-                            settings = settings,
-                            quotes = quotes,
-                            clients = clients,
-                            appointments = appointments,
-                            lang = lang
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun HomeScreen(
-    quotes: List<QuoteEntity>,
-    appointments: List<AppointmentEntity>,
-    clients: List<ClientEntity>,
-    settings: AppSettingsEntity,
-    lang: String,
-    onNavigate: (AppTab) -> Unit,
-    onStartQuoteFromAppt: (AppointmentEntity) -> Unit
-) {
-    val money = remember { NumberFormat.getCurrencyInstance(Locale.US) }
-    val invoicedTotal = quotes.filter { it.status == "Facturada" }.sumOf { it.total }
-    val pendingQuotes = quotes.filter { it.status != "Facturada" }
-    val todayAppts = appointments.filter { isSameDay(it.scheduledAt, System.currentTimeMillis()) }
-
-    LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
-    ) {
-        item {
-            Card(
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
-                shape = RoundedCornerShape(16.dp)
-            ) {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        text = tr(lang, "Quick Field Actions", "Acciones Rápidas en Campo"),
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer
-                    )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Button(
-                            onClick = { onNavigate(AppTab.ESTIMATE) },
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Icon(Icons.Default.AddCircleOutline, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text(tr(lang, "New Estimate", "Nueva Cotización"))
-                        }
-                        FilledTonalButton(
-                            onClick = { onNavigate(AppTab.SCHEDULE) },
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Icon(Icons.Default.EventAvailable, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text(tr(lang, "Schedule", "Agendar"))
-                        }
-                    }
-                }
-            }
-        }
-
-        item {
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                MetricTile(
-                    title = tr(lang, "Total Invoiced", "Total Facturado"),
-                    value = money.format(invoicedTotal),
-                    modifier = Modifier.weight(1f)
-                )
-                MetricTile(
-                    title = tr(lang, "Open Quotes", "Cotizaciones Abiertas"),
-                    value = pendingQuotes.size.toString(),
-                    modifier = Modifier.weight(1f)
-                )
-                MetricTile(
-                    title = tr(lang, "Today's Jobs", "Citas de Hoy"),
-                    value = todayAppts.size.toString(),
-                    modifier = Modifier.weight(1f)
-                )
-            }
-        }
-
-        item {
-            Text(
-                text = tr(lang, "Today's Appointments (${todayAppts.size})", "Citas de Hoy (${todayAppts.size})"),
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold
-            )
-        }
-
-        if (todayAppts.isEmpty()) {
-            item {
-                Card(
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f))
-                ) {
-                    Text(
-                        text = tr(lang, "No appointments scheduled for today.", "No hay citas programadas para hoy."),
-                        modifier = Modifier.padding(16.dp),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
-        } else {
-            items(todayAppts) { appt ->
-                val timeFmt = remember { SimpleDateFormat("hh:mm a", Locale.US) }
-                Card {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(14.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "${timeFmt.format(Date(appt.scheduledAt))} · ${appt.clientName}",
-                                fontWeight = FontWeight.Bold,
-                                style = MaterialTheme.typography.titleSmall
-                            )
-                            if (appt.clientAddress.isNotBlank()) {
-                                Text(
-                                    text = formatAddressSuggestion(appt.clientAddress),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                            Text(
-                                text = appt.workSummary,
-                                style = MaterialTheme.typography.bodySmall
-                            )
-                        }
-                        FilledTonalButton(onClick = { onStartQuoteFromAppt(appt) }) {
-                            Text(tr(lang, "Quote", "Cotizar"))
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun MetricTile(title: String, value: String, modifier: Modifier = Modifier) {
-    Card(
-        modifier = modifier,
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
-    ) {
-        Column(modifier = Modifier.padding(12.dp)) {
-            Text(title, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Spacer(Modifier.height(4.dp))
-            Text(value, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
-        }
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun ScheduleScreen(
-    db: AppDatabase,
-    appointments: List<AppointmentEntity>,
-    clients: List<ClientEntity>,
-    quotes: List<QuoteEntity>,
-    settings: AppSettingsEntity,
-    lang: String,
-    onCreateQuoteForAppt: (AppointmentEntity) -> Unit
-) {
-    val context = LocalContext.current
+    val clients by db.clientDao().observeAll().collectAsStateWithLifecycle(emptyList())
+    val quotes by db.quoteDao().observeAll().collectAsStateWithLifecycle(emptyList())
+    val appointments by db.appointmentDao().observeAll().collectAsStateWithLifecycle(emptyList())
     val scope = rememberCoroutineScope()
-    var selectedDateMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    var weekOffset by remember { mutableIntStateOf(0) }
-    var showApptDialog by remember { mutableStateOf(false) }
-    var editingAppt by remember { mutableStateOf<AppointmentEntity?>(null) }
 
-    val dayAppointments = remember(appointments, selectedDateMillis) {
-        appointments.filter { isSameDay(it.scheduledAt, selectedDateMillis) }.sortedBy { it.scheduledAt }
-    }
+    val navItems = listOf(
+        Triple(tr(lang, "Home", "Inicio"), Icons.Filled.Home, 0),
+        Triple(tr(lang, "Schedule", "Agenda"), Icons.Filled.EventNote, 1),
+        Triple(tr(lang, "Estimate", "Cotizar"), Icons.Filled.Calculate, 2),
+        Triple(tr(lang, "Quotes", "Historial"), Icons.Filled.History, 3),
+        Triple(tr(lang, "Invoices", "Facturas"), Icons.Filled.ReceiptLong, 4),
+        Triple(tr(lang, "Clients", "Clientes"), Icons.Filled.People, 5),
+        Triple(tr(lang, "Business", "Negocio"), Icons.Filled.BarChart, 6),
+        Triple(tr(lang, "Settings", "Ajustes"), Icons.Filled.Settings, 7)
+    )
 
-    val twoWeekDays = remember(weekOffset) {
-        val cal = Calendar.getInstance().apply {
-            firstDayOfWeek = Calendar.MONDAY
-            set(Calendar.DAY_OF_WEEK, Calendar.MONDAY)
-            add(Calendar.WEEK_OF_YEAR, weekOffset * 2)
-        }
-        (0 until 14).map { offset ->
-            val d = cal.clone() as Calendar
-            d.add(Calendar.DAY_OF_YEAR, offset)
-            d.timeInMillis
-        }
-    }
-
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Column {
-                Text(
-                    text = tr(lang, "2-Week Schedule", "Agenda de 2 Semanas"),
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold
-                )
-                val completed = dayAppointments.count { it.status == "Completada" }
-                Text(
-                    text = tr(lang, "Completed stats: $completed / ${dayAppointments.size} jobs", "Completados: $completed / ${dayAppointments.size} trabajos"),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.secondary
-                )
-            }
-            Button(onClick = {
-                editingAppt = null
-                showApptDialog = true
-            }) {
-                Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(4.dp))
-                Text(tr(lang, "+ Appt", "+ Cita"))
-            }
-        }
-
-        Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
-            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    MaterialTheme(colorScheme = colorScheme) {
+        val mainContent: @Composable (Modifier) -> Unit = { contentModifier ->
+            Column(
+                contentModifier
+                    .fillMaxSize()
+                    .statusBarsPadding()
+                    .padding(horizontal = 14.dp, vertical = 10.dp)
+            ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    IconButton(onClick = { weekOffset-- }) {
-                        Icon(Icons.Default.ChevronLeft, contentDescription = "Previous")
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        if (!isTabletLandscape) {
+                            ApexBidLogo(size = 36.dp)
+                        }
+                        Column {
+                            Text(
+                                text = settings.brandName.ifBlank { "ApexBid" },
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                            Text(
+                                text = tr(lang, "Electrical Estimates & Invoices", "Cotizaciones y Facturas Eléctricas"),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
-                    val fullDateFmt = remember { SimpleDateFormat("EEEE dd MMM, yyyy", if (lang == "es") Locale("es") else Locale.US) }
-                    Text(
-                        text = fullDateFmt.format(Date(selectedDateMillis)),
-                        fontWeight = FontWeight.Bold,
-                        style = MaterialTheme.typography.titleSmall
-                    )
-                    IconButton(onClick = { weekOffset++ }) {
-                        Icon(Icons.Default.ChevronRight, contentDescription = "Next")
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        FilledTonalIconButton(
+                            onClick = {
+                                val nextTheme = when (settings.themeMode) {
+                                    "auto" -> "dark"
+                                    "dark" -> "light"
+                                    else -> "auto"
+                                }
+                                val updated = settings.copy(themeMode = nextTheme)
+                                settings = updated
+                                updated.save(context)
+                                val msg = when (nextTheme) {
+                                    "dark" -> tr(lang, "Theme: Dark", "Tema: Oscuro")
+                                    "light" -> tr(lang, "Theme: Light", "Tema: Claro")
+                                    else -> tr(lang, "Theme: Auto (Day/Night)", "Tema: Automático (Día/Noche)")
+                                }
+                                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                            },
+                            modifier = Modifier.size(36.dp)
+                        ) {
+                            Icon(
+                                imageVector = when (settings.themeMode) {
+                                    "dark" -> Icons.Filled.DarkMode
+                                    "light" -> Icons.Filled.LightMode
+                                    else -> Icons.Filled.BrightnessAuto
+                                },
+                                contentDescription = "Theme",
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                        FilledTonalButton(
+                            onClick = {
+                                val nextLang = if (lang == "en") "es" else "en"
+                                val updated = settings.copy(languageCode = nextLang)
+                                settings = updated
+                                updated.save(context)
+                                Toast.makeText(
+                                    context,
+                                    if (nextLang == "en") "Language: English" else "Idioma: Español",
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            },
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                        ) {
+                            Icon(Icons.Filled.Language, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text(if (lang == "en") "EN" else "ES", fontWeight = FontWeight.Bold)
+                        }
                     }
                 }
+                Spacer(Modifier.height(10.dp))
 
-                twoWeekDays.chunked(7).forEach { weekRow ->
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                when (tab) {
+                    0 -> HomeScreen(
+                        lang = lang,
+                        clientCount = clients.size,
+                        quotes = quotes,
+                        appointments = appointments,
+                        isTablet = isTabletLandscape,
+                        onNew = {
+                            editingQuote = null
+                            tab = 2
+                        },
+                        onOpenAgenda = { tab = 1 },
+                        onOpenInvoices = { tab = 4 }
+                    )
+                    1 -> ScheduleAndRoutesScreen(
+                        lang = lang,
+                        appointments = appointments,
+                        clients = clients,
+                        quotes = quotes,
+                        settings = settings,
+                        isTablet = isTabletLandscape,
+                        initialMessageText = incomingMessageToParse,
+                        onConsumeInitialMessage = { incomingMessageToParse = "" },
+                        onSaveAppointment = { appt, alsoSaveClient ->
+                            scope.launch {
+                                db.appointmentDao().insert(appt)
+                                if (alsoSaveClient && appt.clientName.isNotBlank()) {
+                                    val exists = clients.any { it.name.equals(appt.clientName.trim(), ignoreCase = true) }
+                                    if (!exists) {
+                                        db.clientDao().insert(
+                                            ClientEntity(
+                                                name = appt.clientName.trim(),
+                                                phone = formatUsPhoneInput(appt.clientPhone),
+                                                address = appt.clientAddress.trim()
+                                            )
+                                        )
+                                    }
+                                }
+                                Toast.makeText(context, tr(lang, "Appointment saved", "Cita organizada y guardada"), Toast.LENGTH_SHORT).show()
+                            }
+                        },
+                        onUpdateAppointment = { appt ->
+                            scope.launch { db.appointmentDao().update(appt) }
+                        },
+                        onDeleteAppointment = { appt ->
+                            scope.launch { db.appointmentDao().delete(appt) }
+                        }
+                    )
+                    2 -> QuoteScreen(
+                        lang = lang,
+                        clients = clients,
+                        settings = settings,
+                        isTablet = isTabletLandscape,
+                        editingQuote = editingQuote,
+                        onCancelEdit = {
+                            val returnTab = if (editingQuote?.status == "Facturada") 4 else 3
+                            editingQuote = null
+                            tab = returnTab
+                        },
+                        onSave = { q ->
+                            scope.launch {
+                                if (editingQuote != null) {
+                                    db.quoteDao().update(q)
+                                    val returnTab = if (q.status == "Facturada") 4 else 3
+                                    editingQuote = null
+                                    Toast.makeText(context, tr(lang, "Estimate updated", "Cotización actualizada"), Toast.LENGTH_SHORT).show()
+                                    tab = returnTab
+                                } else {
+                                    db.quoteDao().insert(q)
+                                    Toast.makeText(context, tr(lang, "Estimate saved", "Cotización guardada"), Toast.LENGTH_SHORT).show()
+                                    tab = 3
+                                }
+                            }
+                        }
+                    )
+                    3 -> HistoryScreen(
+                        lang = lang,
+                        quotes = quotes,
+                        invoicesOnly = false,
+                        onEditQuote = { q ->
+                            if (q.status != "Facturada") {
+                                editingQuote = q
+                                tab = 2
+                            }
+                        },
+                        onUpdateQuote = { updated ->
+                            scope.launch { db.quoteDao().update(updated) }
+                        },
+                        onExportPdf = { q, mode ->
+                            try {
+                                val generated = QuotePdf.create(
+                                    context = context,
+                                    quote = q,
+                                    companyLicense = settings.companyLicense,
+                                    companyPhone = settings.companyPhone,
+                                    brandName = settings.brandName,
+                                    languageCode = lang
+                                )
+                                Toast.makeText(context, "PDF: ${generated.fileName}", Toast.LENGTH_SHORT).show()
+                                when (mode) {
+                                    "share" -> if (generated.uri != null) sharePdfGeneral(context, generated.uri, q, settings.brandName, lang)
+                                    "email" -> sendQuoteByEmail(context, q, generated.uri, settings.brandName, lang)
+                                    "sms" -> sendQuoteBySms(context, q, settings.brandName, lang)
+                                }
+                            } catch (e: Exception) {
+                                Toast.makeText(context, "Error: ${e.message}", Toast.LENGTH_LONG).show()
+                            }
+                        }
+                    )
+                    4 -> HistoryScreen(
+                        lang = lang,
+                        quotes = quotes.filter { it.status == "Facturada" },
+                        invoicesOnly = true,
+                        allQuotesForConversion = quotes.filter { it.status != "Facturada" },
+                        onEditQuote = { },
+                        onUpdateQuote = { updated ->
+                            scope.launch { db.quoteDao().update(updated) }
+                        },
+                        onExportPdf = { q, mode ->
+                            try {
+                                val generated = QuotePdf.create(
+                                    context = context,
+                                    quote = q,
+                                    companyLicense = settings.companyLicense,
+                                    companyPhone = settings.companyPhone,
+                                    brandName = settings.brandName,
+                                    languageCode = lang
+                                )
+                                Toast.makeText(context, "PDF: ${generated.fileName}", Toast.LENGTH_SHORT).show()
+                                when (mode) {
+                                    "share" -> if (generated.uri != null) sharePdfGeneral(context, generated.uri, q, settings.brandName, lang)
+                                    "email" -> sendQuoteByEmail(context, q, generated.uri, settings.brandName, lang)
+                                    "sms" -> sendQuoteBySms(context, q, settings.brandName, lang)
+                                }
+                            } catch (e: Exception) {
+                                Toast.makeText(context, "Error: ${e.message}", Toast.LENGTH_LONG).show()
+                            }
+                        }
+                    )
+                    5 -> ClientsScreen(
+                        lang = lang,
+                        clients = clients,
+                        isTablet = isTabletLandscape,
+                        onSave = { name, phone, email, address ->
+                            scope.launch {
+                                db.clientDao().insert(
+                                    ClientEntity(
+                                        name = name,
+                                        phone = formatUsPhoneInput(phone),
+                                        email = email,
+                                        address = address
+                                    )
+                                )
+                                Toast.makeText(context, tr(lang, "Client saved", "Cliente guardado"), Toast.LENGTH_SHORT).show()
+                            }
+                        },
+                        onUpdate = { updatedClient ->
+                            scope.launch {
+                                db.clientDao().update(updatedClient.copy(phone = formatUsPhoneInput(updatedClient.phone)))
+                                Toast.makeText(context, tr(lang, "Client updated", "Cliente actualizado"), Toast.LENGTH_SHORT).show()
+                            }
+                        },
+                        onDelete = { client ->
+                            scope.launch { db.clientDao().delete(client) }
+                        }
+                    )
+                    6 -> BusinessOverviewScreen(lang, quotes, appointments, settings, isTabletLandscape)
+                    7 -> SettingsScreen(
+                        settings = settings,
+                        onSave = { updated ->
+                            settings = updated
+                            updated.save(context)
+                            Toast.makeText(context, tr(updated.languageCode, "Settings saved", "Configuración guardada"), Toast.LENGTH_SHORT).show()
+                        },
+                        onExportBackup = { uri ->
+                            scope.launch {
+                                try {
+                                    exportDatabaseJson(context, db, uri)
+                                    Toast.makeText(context, tr(lang, "Backup exported", "Respaldo exportado correctamente"), Toast.LENGTH_LONG).show()
+                                } catch (e: Exception) {
+                                    Toast.makeText(context, "Error: ${e.message}", Toast.LENGTH_LONG).show()
+                                }
+                            }
+                        },
+                        onImportBackup = { uri ->
+                            scope.launch {
+                                try {
+                                    val count = importDatabaseJson(context, db, uri)
+                                    Toast.makeText(context, tr(lang, "Backup imported ($count records)", "Respaldo importado ($count registros)"), Toast.LENGTH_LONG).show()
+                                } catch (e: Exception) {
+                                    Toast.makeText(context, "Error: ${e.message}", Toast.LENGTH_LONG).show()
+                                }
+                            }
+                        }
+                    )
+                }
+            }
+        }
+
+        if (isTabletLandscape) {
+            Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+                Row(Modifier.fillMaxSize()) {
+                    NavigationRail(
+                        containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                        header = {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                modifier = Modifier.padding(vertical = 12.dp)
+                            ) {
+                                ApexBidLogo(size = 42.dp)
+                                Spacer(Modifier.height(4.dp))
+                                Text("ApexBid", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    ) {
+                        navItems.forEach { (label, icon, index) ->
+                            NavigationRailItem(
+                                selected = tab == index,
+                                onClick = {
+                                    if (index != 2) editingQuote = null
+                                    tab = index
+                                },
+                                icon = { Icon(icon, contentDescription = label) },
+                                label = { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                            )
+                        }
+                    }
+                    VerticalDivider()
+                    mainContent(Modifier.weight(1f))
+                }
+            }
+        } else {
+            Scaffold(
+                bottomBar = {
+                    NavigationBar {
+                        navItems.forEach { (label, icon, index) ->
+                            NavigationBarItem(
+                                selected = tab == index,
+                                onClick = {
+                                    if (index != 2) editingQuote = null
+                                    tab = index
+                                },
+                                icon = { Icon(icon, contentDescription = label) },
+                                label = { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                            )
+                        }
+                    }
+                }
+            ) { padding ->
+                mainContent(Modifier.padding(bottom = padding.calculateBottomPadding()))
+            }
+        }
+    }
+}
+
+private fun saveUriToInternalFile(context: Context, uri: Uri, prefix: String): String? {
+    return try {
+        val dir = File(context.filesDir, "quote_photos").apply { mkdirs() }
+        val dest = File(dir, "${prefix}_${System.currentTimeMillis()}.jpg")
+        context.contentResolver.openInputStream(uri)?.use { input ->
+            val bmp = BitmapFactory.decodeStream(input) ?: return null
+            FileOutputStream(dest).use { out ->
+                bmp.compress(Bitmap.CompressFormat.JPEG, 85, out)
+            }
+        }
+        dest.absolutePath
+    } catch (_: Exception) {
+        null
+    }
+}
+
+private fun createTempCameraUri(context: Context): Pair<Uri, File> {
+    val dir = File(context.filesDir, "quote_photos").apply { mkdirs() }
+    val file = File(dir, "cam_${System.currentTimeMillis()}.jpg")
+    val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+    return uri to file
+}
+
+private fun searchHomeDepotMaterial(context: Context, query: String) {
+    val clean = query.trim()
+    if (clean.isEmpty()) {
+        Toast.makeText(context, "Enter material or part name", Toast.LENGTH_SHORT).show()
+        return
+    }
+    val searchTerm = "site:homedepot.com $clean"
+    val url = "https://www.google.com/search?q=${Uri.encode(searchTerm)}"
+    try {
+        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+    } catch (_: Exception) {
+        Toast.makeText(context, "Browser not available", Toast.LENGTH_SHORT).show()
+    }
+}
+
+private fun launchVisualIdentifier(context: Context, imageUri: Uri) {
+    val lensIntent = Intent(Intent.ACTION_SEND).apply {
+        type = "image/*"
+        putExtra(Intent.EXTRA_STREAM, imageUri)
+        setPackage("com.google.ar.lens")
+        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    }
+    try {
+        context.startActivity(lensIntent)
+    } catch (_: Exception) {
+        val googleAppIntent = Intent(Intent.ACTION_SEND).apply {
+            type = "image/*"
+            putExtra(Intent.EXTRA_STREAM, imageUri)
+            setPackage("com.google.android.googlequicksearchbox")
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        try {
+            context.startActivity(googleAppIntent)
+        } catch (_: Exception) {
+            val chooser = Intent.createChooser(
+                Intent(Intent.ACTION_SEND).apply {
+                    type = "image/*"
+                    putExtra(Intent.EXTRA_STREAM, imageUri)
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                },
+                "Identify part with Google Lens"
+            )
+            context.startActivity(chooser)
+        }
+    }
+}
+
+private fun buildSmartDescriptions(
+    selectedServicesWithQty: List<Pair<ServiceItem, Int>>,
+    currentEs: String,
+    currentEn: String,
+    notes: String
+): Pair<String, String> {
+    val dictionary = listOf(
+        "breaker" to "interruptor termomagnético (breaker)",
+        "panel" to "panel eléctrico principal",
+        "subpanel" to "subpanel de distribución",
+        "outlet" to "tomacorriente (receptáculo)",
+        "gfci" to "protección diferencial GFCI",
+        "afci" to "protección contra falla de arco AFCI",
+        "switch" to "interruptor de pared",
+        "dimmer" to "atenuador de luz (dimmer)",
+        "recessed" to "luminaria empotrada LED",
+        "ceiling fan" to "ventilador de techo",
+        "charger" to "cargador para vehículo eléctrico (EV)",
+        "surge" to "supresor de sobretensiones",
+        "ground" to "sistema de puesta a tierra",
+        "conduit" to "canalización eléctrica (conduit)",
+        "wire" to "cableado eléctrico THHN/Romex",
+        "troubleshooting" to "diagnóstico y localización de falla eléctrica",
+        "install" to "instalación",
+        "replace" to "reemplazo",
+        "upgrade" to "actualización de capacidad"
+    )
+
+    if (selectedServicesWithQty.isNotEmpty()) {
+        val categories = selectedServicesWithQty.map { it.first.category }.distinct()
+        val esItems = selectedServicesWithQty.joinToString("\n") { (svc, q) ->
+            val prefix = if (q > 1) "(x$q) " else ""
+            "• $prefix${svc.nameEs}."
+        }
+        val enItems = selectedServicesWithQty.joinToString("\n") { (svc, q) ->
+            val prefix = if (q > 1) "(x$q) " else ""
+            "• $prefix${svc.nameEn}."
+        }
+
+        val technicalDetailsEn = mutableListOf<String>()
+        val technicalDetailsEs = mutableListOf<String>()
+
+        if (categories.any { it.contains("Paneles", ignoreCase = true) }) {
+            technicalDetailsEn.add("Includes load balancing, proper torque verification on busbars/lugs, circuit labeling, and grounding/bonding inspection.")
+            technicalDetailsEs.add("Incluye balanceo de cargas, verificación de torque en barras y terminales, rotulación de circuitos e inspección de puesta a tierra.")
+        }
+        if (categories.any { it.contains("Circuitos", ignoreCase = true) }) {
+            technicalDetailsEn.add("Includes dedicated home-run wiring sizing per amperage load, proper conduit/box/disconnect mounting, and overcurrent protection.")
+            technicalDetailsEs.add("Incluye calibre de conductor dedicado según amperaje de carga, fijación de canalización/cajas/desconectador y protección contra sobrecorriente.")
+        }
+        if (categories.any { it.contains("Iluminación", ignoreCase = true) }) {
+            technicalDetailsEn.add("Includes structural box support check, clean ceiling/wall cutouts, switch control integration, and operational dimming/balance test.")
+            technicalDetailsEs.add("Incluye revisión de soporte estructural en caja, cortes limpios, integración con interruptores y prueba de funcionamiento.")
+        }
+        if (categories.any { it.contains("Receptáculos", ignoreCase = true) }) {
+            technicalDetailsEn.add("Includes polarity check, GFCI/AFCI trip testing where required by code, and secure device trim alignment.")
+            technicalDetailsEs.add("Incluye verificación de polaridad, prueba de disparo GFCI/AFCI donde exige el código y nivelación de placas.")
+        }
+
+        val detailBlockEn = if (technicalDetailsEn.isNotEmpty()) "\n" + technicalDetailsEn.joinToString(" ") else ""
+        val detailBlockEs = if (technicalDetailsEs.isNotEmpty()) "\n" + technicalDetailsEs.joinToString(" ") else ""
+        val noteEn = if (notes.isNotBlank()) "\nJob Note: ${notes.trim()}." else ""
+        val noteEs = if (notes.isNotBlank()) "\nNota técnica: ${notes.trim()}." else ""
+
+        val fullEn = "General Scope of Electrical Work:\n" +
+            "Supply of UL-listed electrical materials and professional installation/service for:\n$enItems$detailBlockEn\n" +
+            "All work will be performed in strict compliance with the National Electrical Code (NEC), including final voltage, continuity, and safety verification.$noteEn"
+
+        val fullEs = "Descripción General del Trabajo Eléctrico:\n" +
+            "Suministro de materiales certificados UL e instalación/servicio profesional de:\n$esItems$detailBlockEs\n" +
+            "Todo el trabajo se ejecutará conforme al Código Eléctrico Nacional (NEC), incluyendo pruebas finales de voltaje, continuidad y seguridad.$noteEs"
+
+        return fullEs to fullEn
+    }
+
+    if (currentEs.isNotBlank() && currentEn.isBlank()) {
+        var translated = currentEs
+        dictionary.forEach { (en, es) ->
+            translated = translated.replace(es, en, ignoreCase = true)
+        }
+        val polishedEs = "Alcance general del trabajo eléctrico: ${currentEs.trim()}. Incluye materiales certificados UL y pruebas de seguridad conforme al código NEC."
+        val polishedEn = "General scope of electrical work: $translated. Includes UL-listed materials and NEC code-compliant safety testing."
+        return polishedEs to polishedEn
+    }
+
+    if (currentEn.isNotBlank() && currentEs.isBlank()) {
+        var translated = currentEn
+        dictionary.forEach { (en, es) ->
+            translated = translated.replace(en, es, ignoreCase = true)
+        }
+        val polishedEn = "General scope of electrical work: ${currentEn.trim()}. Includes UL-listed materials and NEC code-compliant safety testing."
+        val polishedEs = "Alcance general del trabajo eléctrico: $translated. Incluye materiales certificados UL y pruebas de seguridad conforme al código NEC."
+        return polishedEs to polishedEn
+    }
+
+    val defaultEn = "General scope of electrical work: Troubleshooting, supply of UL-listed materials, and execution of residential/commercial electrical work per NEC standards, including final operational and safety testing."
+    val defaultEs = "Alcance general del trabajo eléctrico: Diagnóstico, suministro de materiales certificados UL y ejecución de trabajos eléctricos conforme al código NEC, incluyendo pruebas finales de funcionamiento y seguridad."
+    return defaultEs to defaultEn
+}
+
+private fun openInGoogleMaps(context: Context, address: String) {
+    val clean = address.trim()
+    if (clean.isEmpty()) {
+        Toast.makeText(context, "Enter an address first", Toast.LENGTH_SHORT).show()
+        return
+    }
+    val mapUri = Uri.parse("geo:0,0?q=${Uri.encode(clean)}")
+    val mapIntent = Intent(Intent.ACTION_VIEW, mapUri).apply {
+        setPackage("com.google.android.apps.maps")
+    }
+    try {
+        context.startActivity(mapIntent)
+    } catch (e: Exception) {
+        val webUri = Uri.parse("https://www.google.com/maps/search/?api=1&query=${Uri.encode(clean)}")
+        context.startActivity(Intent(Intent.ACTION_VIEW, webUri))
+    }
+}
+
+private fun callPhoneNumber(context: Context, phone: String) {
+    val digits = phone.filter { it.isDigit() }
+    if (digits.isEmpty()) {
+        Toast.makeText(context, "No phone number saved", Toast.LENGTH_SHORT).show()
+        return
+    }
+    val intent = Intent(Intent.ACTION_DIAL, Uri.parse("tel:$digits"))
+    context.startActivity(intent)
+}
+
+@Suppress("DEPRECATION")
+private suspend fun sendOnTheWaySmsWithEta(
+    context: Context,
+    appt: AppointmentEntity,
+    brandName: String,
+    defaultStartAddress: String,
+    lang: String
+) {
+    val digits = appt.clientPhone.filter { it.isDigit() }
+    if (digits.isEmpty()) {
+        Toast.makeText(
+            context,
+            tr(lang, "Status updated, but client has no phone number for SMS", "Estado actualizado, pero el cliente no tiene teléfono para SMS"),
+            Toast.LENGTH_LONG
+        ).show()
+        return
+    }
+
+    val etaInfo: Pair<Int, String>? = withContext(Dispatchers.IO) {
+        try {
+            if (appt.clientAddress.isBlank() || !Geocoder.isPresent()) return@withContext null
+            val geocoder = Geocoder(context, Locale.getDefault())
+
+            val originCoords: Pair<Double, Double>? = getCurrentDeviceLatLng(context)
+                ?: if (defaultStartAddress.isNotBlank()) {
+                    geocoder.getFromLocationName(defaultStartAddress, 1)?.firstOrNull()?.let { it.latitude to it.longitude }
+                } else null
+
+            if (originCoords == null) return@withContext null
+
+            val dest = geocoder.getFromLocationName(appt.clientAddress, 1)?.firstOrNull() ?: return@withContext null
+            val results = FloatArray(1)
+            Location.distanceBetween(originCoords.first, originCoords.second, dest.latitude, dest.longitude, results)
+            val miles = results[0] / 1609.34
+            val mins = ((miles / 26.0) * 60.0 + 4.0).roundToInt().coerceAtLeast(5)
+
+            val arrivalCal = Calendar.getInstance().apply { add(Calendar.MINUTE, mins) }
+            val arrivalClock = SimpleDateFormat("hh:mm a", Locale.US).format(arrivalCal.time)
+            mins to arrivalClock
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    val brand = brandName.ifBlank { "ApexBid" }
+    val smsBody = if (lang == "es") {
+        if (etaInfo != null) {
+            "Hola ${appt.clientName}, le saludamos de $brand. Vamos en camino hacia su dirección (${appt.clientAddress}). Tiempo de viaje: ~${etaInfo.first} min (hora estimada de llegada: ${etaInfo.second})."
+        } else {
+            "Hola ${appt.clientName}, le saludamos de $brand. Confirmamos que ya vamos en camino hacia su ubicación para su servicio eléctrico."
+        }
+    } else {
+        if (etaInfo != null) {
+            "Hello ${appt.clientName}, this is $brand. We are on our way to your location (${appt.clientAddress}). Travel time: ~${etaInfo.first} mins (estimated arrival: ${etaInfo.second})."
+        } else {
+            "Hello ${appt.clientName}, this is $brand. Confirming we are on our way to your location for your electrical service."
+        }
+    }
+
+    val smsUri = Uri.parse("smsto:${Uri.encode(digits)}")
+    val intent = Intent(Intent.ACTION_SENDTO, smsUri).apply {
+        putExtra("sms_body", smsBody)
+    }
+    try {
+        context.startActivity(intent)
+    } catch (_: Exception) {
+        Toast.makeText(context, tr(lang, "SMS app not found", "No se encontró aplicación de mensajes SMS"), Toast.LENGTH_SHORT).show()
+    }
+}
+
+private fun addAppointmentToSystemCalendar(context: Context, appt: AppointmentEntity, brandName: String) {
+    val brand = brandName.ifBlank { "ApexBid" }
+    val endMillis = appt.scheduledAt + appt.durationMinutes * 60_000L
+    val desc = buildString {
+        append("Scope: ${appt.workSummary}\n")
+        if (appt.clientPhone.isNotBlank()) append("Phone: ${appt.clientPhone}\n")
+        if (appt.notes.isNotBlank()) append("Notes: ${appt.notes}\n")
+        append("Scheduled with $brand")
+    }
+    val intent = Intent(Intent.ACTION_INSERT).apply {
+        data = CalendarContract.Events.CONTENT_URI
+        putExtra(CalendarContract.Events.TITLE, "[$brand] ${appt.clientName}")
+        putExtra(CalendarContract.Events.EVENT_LOCATION, appt.clientAddress)
+        putExtra(CalendarContract.Events.DESCRIPTION, desc)
+        putExtra(CalendarContract.EXTRA_EVENT_BEGIN_TIME, appt.scheduledAt)
+        putExtra(CalendarContract.EXTRA_EVENT_END_TIME, endMillis)
+    }
+    try {
+        context.startActivity(intent)
+    } catch (_: Exception) {
+        Toast.makeText(context, "Calendar app not found", Toast.LENGTH_SHORT).show()
+    }
+}
+
+@SuppressLint("MissingPermission")
+private fun getCurrentDeviceLatLng(context: Context): Pair<Double, Double>? {
+    val fineGranted = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+    val coarseGranted = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+    if (!fineGranted && !coarseGranted) return null
+
+    return try {
+        val lm = context.getSystemService(Context.LOCATION_SERVICE) as LocationManager
+        val providers = listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER, LocationManager.PASSIVE_PROVIDER)
+        var best: Location? = null
+        for (p in providers) {
+            val loc = try { lm.getLastKnownLocation(p) } catch (_: Exception) { null }
+            if (loc != null && (best == null || loc.accuracy < best.accuracy)) {
+                best = loc
+            }
+        }
+        if (best != null) best.latitude to best.longitude else null
+    } catch (_: Exception) {
+        null
+    }
+}
+
+@Suppress("DEPRECATION")
+private suspend fun optimizeAppointmentsRoute(
+    context: Context,
+    dayAppointments: List<AppointmentEntity>,
+    useCurrentGps: Boolean,
+    customOriginAddress: String
+): List<AppointmentEntity> = withContext(Dispatchers.IO) {
+    val withAddress = dayAppointments.filter { it.clientAddress.isNotBlank() }
+    if (withAddress.isEmpty()) return@withContext emptyList()
+
+    val geocoder = if (Geocoder.isPresent()) Geocoder(context, Locale.getDefault()) else null
+
+    fun geocodeAddress(addr: String): Pair<Double, Double>? {
+        if (geocoder == null || addr.isBlank()) return null
+        return try {
+            val list = geocoder.getFromLocationName(addr, 1)
+            val first = list?.firstOrNull()
+            if (first != null) first.latitude to first.longitude else null
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    val startCoords: Pair<Double, Double>? = if (useCurrentGps) {
+        getCurrentDeviceLatLng(context) ?: geocodeAddress(customOriginAddress)
+    } else {
+        geocodeAddress(customOriginAddress) ?: getCurrentDeviceLatLng(context)
+    }
+
+    if (startCoords == null || geocoder == null) {
+        return@withContext withAddress.sortedBy { it.scheduledAt }
+    }
+
+    data class GeoNode(val appt: AppointmentEntity, val coords: Pair<Double, Double>?)
+
+    val nodes = withAddress.map { GeoNode(it, geocodeAddress(it.clientAddress)) }
+    val unvisited = nodes.toMutableList()
+    val ordered = mutableListOf<AppointmentEntity>()
+    var currentLat = startCoords.first
+    var currentLng = startCoords.second
+
+    while (unvisited.isNotEmpty()) {
+        val next = unvisited.minByOrNull { node ->
+            val c = node.coords
+            if (c == null) {
+                Double.MAX_VALUE / 2.0
+            } else {
+                val results = FloatArray(1)
+                Location.distanceBetween(currentLat, currentLng, c.first, c.second, results)
+                results[0].toDouble()
+            }
+        } ?: break
+
+        unvisited.remove(next)
+        ordered.add(next.appt)
+        if (next.coords != null) {
+            currentLat = next.coords.first
+            currentLng = next.coords.second
+        }
+    }
+
+    ordered
+}
+
+private fun launchMultiStopGoogleMapsRoute(
+    context: Context,
+    orderedStops: List<AppointmentEntity>,
+    useCurrentGps: Boolean,
+    customOriginAddress: String
+) {
+    if (orderedStops.isEmpty()) {
+        Toast.makeText(context, "No appointments with addresses for this day", Toast.LENGTH_SHORT).show()
+        return
+    }
+
+    val addresses = orderedStops.map { it.clientAddress.trim() }.filter { it.isNotEmpty() }
+    if (addresses.isEmpty()) return
+
+    val destination = Uri.encode(addresses.last())
+    val waypoints = if (addresses.size > 1) {
+        addresses.dropLast(1).joinToString("|") { Uri.encode(it) }
+    } else {
+        ""
+    }
+
+    val url = buildString {
+        append("https://www.google.com/maps/dir/?api=1")
+        if (!useCurrentGps && customOriginAddress.isNotBlank()) {
+            append("&origin=${Uri.encode(customOriginAddress.trim())}")
+        }
+        append("&destination=$destination")
+        if (waypoints.isNotEmpty()) {
+            append("&waypoints=$waypoints")
+        }
+        append("&travelmode=driving")
+    }
+
+    val mapIntent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+        setPackage("com.google.android.apps.maps")
+    }
+    try {
+        context.startActivity(mapIntent)
+    } catch (_: Exception) {
+        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+    }
+}
+
+private fun shareReportPdf(context: Context, uri: Uri, periodLabel: String, brandName: String, lang: String = "en") {
+    val brand = brandName.ifBlank { "ApexBid" }
+    val intent = Intent(Intent.ACTION_SEND).apply {
+        type = "application/pdf"
+        putExtra(Intent.EXTRA_STREAM, uri)
+        putExtra(Intent.EXTRA_SUBJECT, "${tr(lang, "Financial Report", "Informe Financiero")} ($periodLabel) - $brand")
+        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    }
+    context.startActivity(Intent.createChooser(intent, tr(lang, "Share / Print Report PDF", "Compartir / Imprimir Informe PDF")))
+}
+
+private fun sharePdfGeneral(context: Context, uri: Uri, quote: QuoteEntity, brandName: String, lang: String = "en") {
+    val brand = brandName.ifBlank { "ApexBid" }
+    val isInvoice = quote.status == "Facturada"
+    val docType = if (isInvoice) tr(lang, "Invoice", "Factura") else tr(lang, "Estimate", "Cotización")
+    val intent = Intent(Intent.ACTION_SEND).apply {
+        type = "application/pdf"
+        putExtra(Intent.EXTRA_STREAM, uri)
+        putExtra(Intent.EXTRA_SUBJECT, "$docType - $brand (${quote.clientName})")
+        if (quote.clientEmail.isNotBlank()) {
+            putExtra(Intent.EXTRA_EMAIL, arrayOf(quote.clientEmail))
+        }
+        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    }
+    context.startActivity(Intent.createChooser(intent, tr(lang, "Share PDF", "Compartir PDF")))
+}
+
+private fun sendQuoteByEmail(context: Context, quote: QuoteEntity, pdfUri: Uri?, brandName: String, lang: String = "en") {
+    val brand = brandName.ifBlank { "ApexBid" }
+    val money = NumberFormat.getCurrencyInstance(Locale.US).format(quote.total)
+    val isInvoice = quote.status == "Facturada"
+    val docType = if (isInvoice) tr(lang, "Invoice", "Factura") else tr(lang, "Estimate", "Cotización")
+    val body = if (lang == "es") {
+        """
+            Estimado/a ${quote.clientName},
+            
+            Adjuntamos su $docType eléctrica de $brand por un total de $money.
+            
+            Servicios:
+            ${quote.serviceName}
+            
+            Gracias por su confianza.
+        """.trimIndent()
+    } else {
+        """
+            Dear ${quote.clientName},
+            
+            Please find attached your electrical $docType from $brand for a total of $money.
+            
+            Services:
+            ${quote.serviceName}
+            
+            Thank you for your business.
+        """.trimIndent()
+    }
+
+    val intent = Intent(Intent.ACTION_SEND).apply {
+        type = "application/pdf"
+        if (quote.clientEmail.isNotBlank()) {
+            putExtra(Intent.EXTRA_EMAIL, arrayOf(quote.clientEmail))
+        }
+        putExtra(Intent.EXTRA_SUBJECT, "${tr(lang, "Electrical", "Servicio Eléctrico")} $docType - $brand")
+        putExtra(Intent.EXTRA_TEXT, body)
+        if (pdfUri != null) {
+            putExtra(Intent.EXTRA_STREAM, pdfUri)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+    }
+    context.startActivity(Intent.createChooser(intent, tr(lang, "Send Email", "Enviar Correo")))
+}
+
+private fun sendQuoteBySms(context: Context, quote: QuoteEntity, brandName: String, lang: String = "en") {
+    val brand = brandName.ifBlank { "ApexBid" }
+    val money = NumberFormat.getCurrencyInstance(Locale.US).format(quote.total)
+    val docType = if (quote.status == "Facturada") tr(lang, "invoice", "factura") else tr(lang, "estimate", "cotización")
+    val message = if (lang == "es") {
+        "Hola ${quote.clientName}, le saludamos de $brand. Su $docType eléctrica (${quote.serviceName.take(55)}) es por $money."
+    } else {
+        "Hello ${quote.clientName}, greetings from $brand. Your electrical $docType (${quote.serviceName.take(55)}) is $money."
+    }
+    val smsUri = Uri.parse("smsto:${Uri.encode(quote.clientPhone)}")
+    val intent = Intent(Intent.ACTION_SENDTO, smsUri).apply {
+        putExtra("sms_body", message)
+    }
+    try {
+        context.startActivity(intent)
+    } catch (e: Exception) {
+        Toast.makeText(context, tr(lang, "SMS app not found", "No se encontró aplicación de mensajes SMS"), Toast.LENGTH_SHORT).show()
+    }
+}
+
+private suspend fun exportDatabaseJson(context: Context, db: AppDatabase, uri: Uri) = withContext(Dispatchers.IO) {
+    val clients = db.clientDao().getAllOnce()
+    val quotes = db.quoteDao().getAllOnce()
+    val appointments = db.appointmentDao().getAllOnce()
+
+    val root = JSONObject()
+    root.put("app", "ApexBid")
+    root.put("exportedAt", System.currentTimeMillis())
+
+    val clientsArr = JSONArray()
+    clients.forEach { c ->
+        clientsArr.put(JSONObject().apply {
+            put("name", c.name); put("phone", c.phone); put("email", c.email); put("address", c.address)
+        })
+    }
+    root.put("clients", clientsArr)
+
+    val quotesArr = JSONArray()
+    quotes.forEach { q ->
+        quotesArr.put(JSONObject().apply {
+            put("clientName", q.clientName); put("clientPhone", q.clientPhone); put("clientEmail", q.clientEmail)
+            put("clientAddress", q.clientAddress); put("serviceName", q.serviceName)
+            put("descriptionEs", q.descriptionEs); put("descriptionEn", q.descriptionEn)
+            put("observations", q.observations); put("quantity", q.quantity); put("total", q.total)
+            put("status", q.status); put("signatureData", q.signatureData); put("signedAt", q.signedAt)
+            put("photoUris", q.photoUris); put("createdAt", q.createdAt)
+        })
+    }
+    root.put("quotes", quotesArr)
+
+    val apptsArr = JSONArray()
+    appointments.forEach { a ->
+        apptsArr.put(JSONObject().apply {
+            put("clientName", a.clientName); put("clientPhone", a.clientPhone); put("clientAddress", a.clientAddress)
+            put("workSummary", a.workSummary); put("notes", a.notes); put("scheduledAt", a.scheduledAt)
+            put("durationMinutes", a.durationMinutes); put("routeOrder", a.routeOrder); put("status", a.status)
+        })
+    }
+    root.put("appointments", apptsArr)
+
+    context.contentResolver.openOutputStream(uri)?.use { out ->
+        out.write(root.toString(2).toByteArray(Charsets.UTF_8))
+    } ?: throw IllegalStateException("Could not open destination file")
+}
+
+private suspend fun importDatabaseJson(context: Context, db: AppDatabase, uri: Uri): Int = withContext(Dispatchers.IO) {
+    val text = context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
+        ?: throw IllegalStateException("Could not read file")
+    val root = JSONObject(text)
+    var imported = 0
+
+    val clientsArr = root.optJSONArray("clients") ?: JSONArray()
+    for (i in 0 until clientsArr.length()) {
+        val obj = clientsArr.getJSONObject(i)
+        db.clientDao().insert(
+            ClientEntity(
+                name = obj.optString("name"),
+                phone = formatUsPhoneInput(obj.optString("phone")),
+                email = obj.optString("email"),
+                address = obj.optString("address")
+            )
+        )
+        imported++
+    }
+
+    val quotesArr = root.optJSONArray("quotes") ?: JSONArray()
+    for (i in 0 until quotesArr.length()) {
+        val obj = quotesArr.getJSONObject(i)
+        db.quoteDao().insert(
+            QuoteEntity(
+                clientName = obj.optString("clientName"),
+                clientPhone = formatUsPhoneInput(obj.optString("clientPhone")),
+                clientEmail = obj.optString("clientEmail"),
+                clientAddress = obj.optString("clientAddress"),
+                serviceName = obj.optString("serviceName"),
+                descriptionEs = obj.optString("descriptionEs"),
+                descriptionEn = obj.optString("descriptionEn"),
+                observations = obj.optString("observations"),
+                quantity = obj.optDouble("quantity", 1.0),
+                total = obj.optDouble("total", 0.0),
+                status = obj.optString("status", "Pendiente"),
+                signatureData = obj.optString("signatureData"),
+                signedAt = obj.optLong("signedAt", 0L),
+                photoUris = obj.optString("photoUris"),
+                createdAt = obj.optLong("createdAt", System.currentTimeMillis())
+            )
+        )
+        imported++
+    }
+
+    val apptsArr = root.optJSONArray("appointments") ?: JSONArray()
+    for (i in 0 until apptsArr.length()) {
+        val obj = apptsArr.getJSONObject(i)
+        db.appointmentDao().insert(
+            AppointmentEntity(
+                clientName = obj.optString("clientName"),
+                clientPhone = formatUsPhoneInput(obj.optString("clientPhone")),
+                clientAddress = obj.optString("clientAddress"),
+                workSummary = obj.optString("workSummary"),
+                notes = obj.optString("notes"),
+                scheduledAt = obj.optLong("scheduledAt", System.currentTimeMillis()),
+                durationMinutes = obj.optInt("durationMinutes", 60),
+                routeOrder = obj.optInt("routeOrder", 0),
+                status = obj.optString("status", "Programada")
+            )
+        )
+        imported++
+    }
+
+    imported
+}
+
+private fun isSameCalendarDay(ts1: Long, ts2: Long): Boolean {
+    val c1 = Calendar.getInstance().apply { timeInMillis = ts1 }
+    val c2 = Calendar.getInstance().apply { timeInMillis = ts2 }
+    return c1.get(Calendar.YEAR) == c2.get(Calendar.YEAR) &&
+        c1.get(Calendar.DAY_OF_YEAR) == c2.get(Calendar.DAY_OF_YEAR)
+}
+
+@Composable
+fun HomeScreen(
+    lang: String,
+    clientCount: Int,
+    quotes: List<QuoteEntity>,
+    appointments: List<AppointmentEntity>,
+    isTablet: Boolean,
+    onNew: () -> Unit,
+    onOpenAgenda: () -> Unit,
+    onOpenInvoices: () -> Unit
+) {
+    val money = NumberFormat.getCurrencyInstance(Locale.US)
+    val timeFmt = remember { SimpleDateFormat("hh:mm a", Locale.US) }
+    val pending = quotes.count { it.status == "Pendiente" }
+    val approved = quotes.count { it.status == "Aprobada" }
+    val invoiced = quotes.count { it.status == "Facturada" }
+    val invoicedTotal = quotes.filter { it.status == "Facturada" }.sumOf { it.total }
+    val completedJobs = appointments.count { it.status == "Completada" }
+    val todayAppts = remember(appointments) {
+        val now = System.currentTimeMillis()
+        appointments.filter { isSameCalendarDay(it.scheduledAt, now) }
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text(tr(lang, "Dashboard", "Panel principal"), style = MaterialTheme.typography.titleLarge)
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            StatCard(tr(lang, "Today's Visits", "Citas Hoy"), todayAppts.size.toString(), Modifier.weight(1f))
+            StatCard(tr(lang, "Completed Jobs", "Completadas"), "$completedJobs / ${appointments.size}", Modifier.weight(1f))
+            if (isTablet) {
+                StatCard(tr(lang, "Total Invoiced", "Total Facturado"), money.format(invoicedTotal), Modifier.weight(1.3f))
+            }
+        }
+        Card(Modifier.fillMaxWidth()) {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(12.dp),
+                horizontalArrangement = Arrangement.SpaceAround
+            ) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text("$pending", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                    Text(tr(lang, "Pending", "Pendientes"), style = MaterialTheme.typography.bodySmall)
+                }
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text("$approved", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.secondary)
+                    Text(tr(lang, "Approved", "Aprobadas"), style = MaterialTheme.typography.bodySmall)
+                }
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier.clickable { onOpenInvoices() }
+                ) {
+                    Text("$invoiced", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+                    Text(tr(lang, "Invoices", "Facturas"), style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        }
+
+        if (todayAppts.isNotEmpty()) {
+            Card(
+                Modifier.fillMaxWidth(),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.45f))
+            ) {
+                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(tr(lang, "Today's Upcoming Visits", "Próximas visitas de hoy"), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                    todayAppts.take(3).forEach { a ->
+                        Text(
+                            "• ${timeFmt.format(Date(a.scheduledAt))} — ${a.clientName} (${a.workSummary})",
+                            style = MaterialTheme.typography.bodySmall,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+        }
+
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(onClick = onNew, modifier = Modifier.weight(1f)) {
+                Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(4.dp))
+                Text(tr(lang, "Estimate", "Cotizar"), maxLines = 1)
+            }
+            OutlinedButton(onClick = onOpenInvoices, modifier = Modifier.weight(1f)) {
+                Icon(Icons.Filled.ReceiptLong, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(4.dp))
+                Text(tr(lang, "Invoices", "Facturas"), maxLines = 1)
+            }
+            OutlinedButton(onClick = onOpenAgenda, modifier = Modifier.weight(1f)) {
+                Icon(Icons.Filled.Route, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(4.dp))
+                Text(tr(lang, "Schedule", "Agenda"), maxLines = 1)
+            }
+        }
+        Text(
+            tr(lang, "Local mode active · $clientCount clients stored securely on device.", "Modo local activo · $clientCount clientes almacenados en este dispositivo."),
+            style = MaterialTheme.typography.bodySmall
+        )
+    }
+}
+
+@Composable
+fun StatCard(label: String, value: String, modifier: Modifier = Modifier) {
+    Card(modifier) {
+        Column(Modifier.padding(14.dp)) {
+            Text(label, style = MaterialTheme.typography.bodySmall)
+            Text(value, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ScheduleAndRoutesScreen(
+    lang: String,
+    appointments: List<AppointmentEntity>,
+    clients: List<ClientEntity>,
+    quotes: List<QuoteEntity>,
+    settings: EstimateSettings,
+    isTablet: Boolean,
+    initialMessageText: String = "",
+    onConsumeInitialMessage: () -> Unit = {},
+    onSaveAppointment: (AppointmentEntity, Boolean) -> Unit,
+    onUpdateAppointment: (AppointmentEntity) -> Unit,
+    onDeleteAppointment: (AppointmentEntity) -> Unit
+) {
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val scope = rememberCoroutineScope()
+    val locale = if (lang == "es") Locale("es", "ES") else Locale.US
+    val dayNameFmt = remember(lang) { SimpleDateFormat("EEE", locale) }
+    val dayNumFmt = remember { SimpleDateFormat("dd", Locale.US) }
+    val fullDateFmt = remember(lang) { SimpleDateFormat("EEEE dd MMM, yyyy", locale) }
+    val rangeFmt = remember(lang) { SimpleDateFormat("MMM dd", locale) }
+    val timeFmt = remember { SimpleDateFormat("hh:mm a", Locale.US) }
+
+    var weekOffset by remember { mutableStateOf(0) }
+    var selectedDayMillis by remember { mutableStateOf(System.currentTimeMillis()) }
+    var showNewDialog by remember { mutableStateOf(initialMessageText.isNotBlank()) }
+    var editingAppointment by remember { mutableStateOf<AppointmentEntity?>(null) }
+    var prefillMessage by remember { mutableStateOf(initialMessageText) }
+    var lastAutoClipHash by remember {
+        mutableStateOf(
+            context.getSharedPreferences("apexbid_clip", Context.MODE_PRIVATE).getInt("last_hash", 0)
+        )
+    }
+
+    fun checkClipboardForNewClientMessage() {
+        if (showNewDialog || editingAppointment != null || prefillMessage.isNotBlank()) return
+        try {
+            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
+            if (!cm.hasPrimaryClip()) return
+            val clipText = cm.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString()?.trim().orEmpty()
+            val hash = clipText.hashCode()
+            if (clipText.isNotBlank() && hash != lastAutoClipHash && looksLikeClientMessageOrAddress(clipText)) {
+                lastAutoClipHash = hash
+                context.getSharedPreferences("apexbid_clip", Context.MODE_PRIVATE)
+                    .edit().putInt("last_hash", hash).apply()
+                prefillMessage = clipText
+                showNewDialog = true
+                Toast.makeText(context, tr(lang, "Message detected from clipboard", "Mensaje detectado del portapapeles"), Toast.LENGTH_SHORT).show()
+            }
+        } catch (_: Exception) { }
+    }
+
+    LaunchedEffect(Unit) {
+        delay(250)
+        checkClipboardForNewClientMessage()
+    }
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                checkClipboardForNewClientMessage()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    LaunchedEffect(initialMessageText) {
+        if (initialMessageText.isNotBlank()) {
+            prefillMessage = initialMessageText
+            showNewDialog = true
+            onConsumeInitialMessage()
+        }
+    }
+
+    var useCurrentGps by remember { mutableStateOf(true) }
+    var customStartAddress by remember { mutableStateOf(settings.defaultStartAddress) }
+    var isOptimizingRoute by remember { mutableStateOf(false) }
+
+    LaunchedEffect(settings.defaultStartAddress) {
+        if (customStartAddress.isBlank() && settings.defaultStartAddress.isNotBlank()) {
+            customStartAddress = settings.defaultStartAddress
+        }
+    }
+
+    val twoWeeksDays = remember(weekOffset) {
+        val cal = Calendar.getInstance().apply {
+            firstDayOfWeek = Calendar.MONDAY
+            add(Calendar.WEEK_OF_YEAR, weekOffset)
+            set(Calendar.DAY_OF_WEEK, Calendar.MONDAY)
+            set(Calendar.HOUR_OF_DAY, 9)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        }
+        (0..13).map { offset ->
+            val c = (cal.clone() as Calendar).apply { add(Calendar.DAY_OF_YEAR, offset) }
+            c.timeInMillis
+        }
+    }
+
+    val dayAppointments = remember(appointments, selectedDayMillis) {
+        appointments
+            .filter { isSameCalendarDay(it.scheduledAt, selectedDayMillis) }
+            .sortedWith(compareBy({ if (it.routeOrder > 0) it.routeOrder else Int.MAX_VALUE }, { it.scheduledAt }))
+    }
+
+    val completedTotalStats = remember(appointments) {
+        val completed = appointments.count { it.status == "Completada" }
+        val total = appointments.size
+        completed to total
+    }
+
+    if (showNewDialog) {
+        AppointmentFormDialog(
+            lang = lang,
+            initialDateMillis = selectedDayMillis,
+            initialRawMessage = prefillMessage,
+            existingAppointment = null,
+            clients = clients,
+            quotes = quotes,
+            onDismiss = {
+                showNewDialog = false
+                prefillMessage = ""
+            },
+            onSave = { newAppt, alsoSaveClient ->
+                onSaveAppointment(newAppt, alsoSaveClient)
+                selectedDayMillis = newAppt.scheduledAt
+                showNewDialog = false
+                prefillMessage = ""
+            }
+        )
+    }
+
+    if (editingAppointment != null) {
+        AppointmentFormDialog(
+            lang = lang,
+            initialDateMillis = editingAppointment!!.scheduledAt,
+            initialRawMessage = "",
+            existingAppointment = editingAppointment,
+            clients = clients,
+            quotes = quotes,
+            onDismiss = { editingAppointment = null },
+            onSave = { updatedAppt, _ ->
+                onUpdateAppointment(updatedAppt)
+                selectedDayMillis = updatedAppt.scheduledAt
+                editingAppointment = null
+                Toast.makeText(context, tr(lang, "Appointment updated", "Cita actualizada"), Toast.LENGTH_SHORT).show()
+            }
+        )
+    }
+
+    val agendaHeaderAndRoutePanel: @Composable () -> Unit = {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column {
+                    Text(tr(lang, "2-Week Schedule", "Agenda 2 Semanas"), style = MaterialTheme.typography.titleLarge)
+                    Text(
+                        text = tr(
+                            lang,
+                            "Completed stats: ${completedTotalStats.first} / ${completedTotalStats.second} jobs",
+                            "Estadística completadas: ${completedTotalStats.first} / ${completedTotalStats.second} citas"
+                        ),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.secondary,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    OutlinedButton(
+                        onClick = {
+                            prefillMessage = ""
+                            showNewDialog = true
+                        },
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                    ) {
+                        Icon(Icons.Filled.ContentPasteGo, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text(tr(lang, "From SMS", "De Mensaje"), maxLines = 1)
+                    }
+                    Button(
+                        onClick = {
+                            prefillMessage = ""
+                            showNewDialog = true
+                        },
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                    ) {
+                        Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text(tr(lang, "Appt", "Cita"), maxLines = 1)
+                    }
+                }
+            }
+
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                IconButton(onClick = { weekOffset -= 2 }, modifier = Modifier.size(36.dp)) {
+                    Icon(Icons.Filled.ChevronLeft, contentDescription = "Previous 2 weeks")
+                }
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    val rangeLabel = "${rangeFmt.format(Date(twoWeeksDays.first()))} – ${rangeFmt.format(Date(twoWeeksDays.last()))}"
+                    Text(rangeLabel.uppercase(), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+                    Text(
+                        text = fullDateFmt.format(Date(selectedDayMillis)).replaceFirstChar { it.uppercase() },
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+                IconButton(onClick = { weekOffset += 2 }, modifier = Modifier.size(36.dp)) {
+                    Icon(Icons.Filled.ChevronRight, contentDescription = "Next 2 weeks")
+                }
+            }
+
+            val weeksChunked = twoWeeksDays.chunked(7)
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                weeksChunked.forEach { weekRow ->
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
                         weekRow.forEach { dayMs ->
-                            val isSelected = isSameDay(dayMs, selectedDateMillis)
-                            val count = appointments.count { isSameDay(it.scheduledAt, dayMs) }
-                            val dowFmt = remember { SimpleDateFormat("EEE", Locale.US) }
-                            val domFmt = remember { SimpleDateFormat("dd", Locale.US) }
+                            val isSelected = isSameCalendarDay(dayMs, selectedDayMillis)
+                            val isToday = isSameCalendarDay(dayMs, System.currentTimeMillis())
+                            val count = appointments.count { isSameCalendarDay(it.scheduledAt, dayMs) }
+                            val bgColor = when {
+                                isSelected -> MaterialTheme.colorScheme.primary
+                                isToday -> MaterialTheme.colorScheme.secondaryContainer
+                                else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+                            }
+                            val textColor = when {
+                                isSelected -> Color.White
+                                isToday -> MaterialTheme.colorScheme.onSecondaryContainer
+                                else -> MaterialTheme.colorScheme.onSurface
+                            }
 
-                            Surface(
+                            Column(
                                 modifier = Modifier
                                     .weight(1f)
-                                    .clickable { selectedDateMillis = dayMs },
-                                shape = RoundedCornerShape(10.dp),
-                                color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+                                    .background(bgColor, RoundedCornerShape(8.dp))
+                                    .border(
+                                        width = if (isToday && !isSelected) 1.dp else 0.dp,
+                                        color = if (isToday && !isSelected) MaterialTheme.colorScheme.primary else Color.Transparent,
+                                        shape = RoundedCornerShape(8.dp)
+                                    )
+                                    .clickable { selectedDayMillis = dayMs }
+                                    .padding(vertical = 5.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally
                             ) {
-                                Column(
-                                    modifier = Modifier.padding(vertical = 8.dp),
-                                    horizontalAlignment = Alignment.CenterHorizontally
-                                ) {
-                                    Text(
-                                        text = dowFmt.format(Date(dayMs)).uppercase(),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = if (isSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                    Text(
-                                        text = domFmt.format(Date(dayMs)),
-                                        fontWeight = FontWeight.Bold,
-                                        color = if (isSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface
-                                    )
-                                    if (count > 0) {
-                                        Badge(
-                                            containerColor = if (isSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.primary,
-                                            contentColor = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onPrimary
+                                Text(
+                                    text = dayNameFmt.format(Date(dayMs)).take(3).uppercase(),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = textColor
+                                )
+                                Text(
+                                    text = dayNumFmt.format(Date(dayMs)),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = textColor
+                                )
+                                if (count > 0) {
+                                    Box(
+                                        modifier = Modifier
+                                            .padding(top = 1.dp)
+                                            .background(
+                                                if (isSelected) Color.White else Color(0xFF2D8A78),
+                                                RoundedCornerShape(5.dp)
+                                            )
+                                            .padding(horizontal = 4.dp)
+                                    ) {
+                                        Text(
+                                            text = "$count",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (isSelected) MaterialTheme.colorScheme.primary else Color.White
+                                        )
+                                    }
+                                } else {
+                                    Spacer(Modifier.height(14.dp))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            Card(
+                Modifier.fillMaxWidth(),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f))
+            ) {
+                Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Icon(Icons.Filled.AutoAwesome, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
+                        Text(tr(lang, "Smart Daily Route Assistant", "Asistente de Ruta Automática del Día"), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                    }
+
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(
+                            selected = useCurrentGps,
+                            onClick = { useCurrentGps = true },
+                            label = { Text(tr(lang, "From My GPS", "Desde mi GPS")) },
+                            leadingIcon = { Icon(Icons.Filled.MyLocation, contentDescription = null, modifier = Modifier.size(16.dp)) }
+                        )
+                        FilterChip(
+                            selected = !useCurrentGps,
+                            onClick = { useCurrentGps = false },
+                            label = { Text(tr(lang, "Starting Address", "Dirección salida")) },
+                            leadingIcon = { Icon(Icons.Filled.HomeWork, contentDescription = null, modifier = Modifier.size(16.dp)) }
+                        )
+                    }
+
+                    if (!useCurrentGps) {
+                        OutlinedTextField(
+                            value = customStartAddress,
+                            onValueChange = { customStartAddress = it },
+                            label = { Text(tr(lang, "Starting Point (Home / Shop / Warehouse)", "Punto de partida (Casa / Taller / Almacén)")) },
+                            placeholder = { Text("1234 W 49th St, Hialeah, FL") },
+                            modifier = Modifier.fillMaxWidth(),
+                            singleLine = true
+                        )
+                    }
+
+                    Button(
+                        onClick = {
+                            val activeStops = dayAppointments.filter { it.clientAddress.isNotBlank() && it.status != "Completada" }
+                            if (activeStops.isEmpty()) {
+                                Toast.makeText(context, tr(lang, "No pending stops with address for this day", "No hay paradas pendientes con dirección este día"), Toast.LENGTH_SHORT).show()
+                                return@Button
+                            }
+                            if (!useCurrentGps && customStartAddress.isBlank()) {
+                                Toast.makeText(context, tr(lang, "Enter starting address", "Escribe la dirección de salida"), Toast.LENGTH_SHORT).show()
+                                return@Button
+                            }
+                            isOptimizingRoute = true
+                            scope.launch {
+                                val optimized = optimizeAppointmentsRoute(
+                                    context = context,
+                                    dayAppointments = activeStops,
+                                    useCurrentGps = useCurrentGps,
+                                    customOriginAddress = customStartAddress
+                                )
+                                optimized.forEachIndexed { idx, appt ->
+                                    onUpdateAppointment(appt.copy(routeOrder = idx + 1))
+                                }
+                                isOptimizingRoute = false
+                                Toast.makeText(context, tr(lang, "Route optimized (${optimized.size} stops)", "Ruta optimizada (${optimized.size} paradas)"), Toast.LENGTH_SHORT).show()
+                                launchMultiStopGoogleMapsRoute(
+                                    context = context,
+                                    orderedStops = optimized,
+                                    useCurrentGps = useCurrentGps,
+                                    customOriginAddress = customStartAddress
+                                )
+                            }
+                        },
+                        enabled = !isOptimizingRoute && dayAppointments.isNotEmpty(),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.Filled.Directions, contentDescription = null)
+                        Spacer(Modifier.width(6.dp))
+                        val stopsCount = dayAppointments.count { it.clientAddress.isNotBlank() && it.status != "Completada" }
+                        Text(
+                            if (isOptimizingRoute) tr(lang, "Calculating optimal route...", "Calculando ruta óptima...")
+                            else tr(lang, "Build Auto Route ($stopsCount stops)", "Crear Ruta Automática ($stopsCount paradas)")
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    val dayAppointmentsList: @Composable () -> Unit = {
+        if (dayAppointments.isEmpty()) {
+            Card(Modifier.fillMaxWidth()) {
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(18.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(Icons.Filled.EventAvailable, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(30.dp))
+                    Text(tr(lang, "No appointments scheduled for this day", "Sin citas programadas este día"), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                    Text(
+                        tr(lang, "Tap any day in the 2-week view or copy a client message to auto-schedule.", "Toca cualquier día en la vista de 2 semanas o copia un mensaje para agendar."),
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
+            }
+        } else {
+            LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(dayAppointments, key = { it.id }) { appt ->
+                    val isCompleted = appt.status == "Completada"
+                    Card(
+                        Modifier.fillMaxWidth(),
+                        colors = if (isCompleted) {
+                            CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
+                        } else {
+                            CardDefaults.cardColors()
+                        }
+                    ) {
+                        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Row(
+                                Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    if (appt.routeOrder > 0 && !isCompleted) {
+                                        Surface(
+                                            color = MaterialTheme.colorScheme.primary,
+                                            shape = RoundedCornerShape(6.dp)
                                         ) {
-                                            Text(count.toString())
+                                            Text(
+                                                text = tr(lang, "Stop #${appt.routeOrder}", "Parada #${appt.routeOrder}"),
+                                                color = Color.White,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                                            )
+                                        }
+                                    }
+                                    Text(
+                                        text = "${timeFmt.format(Date(appt.scheduledAt))} (${formatDurationHours(appt.durationMinutes, lang)})",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.secondary
+                                    )
+                                }
+                                Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    if (isCompleted) {
+                                        Surface(
+                                            color = Color(0xFF2D8A78).copy(alpha = 0.2f),
+                                            shape = RoundedCornerShape(6.dp)
+                                        ) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                                            ) {
+                                                Icon(Icons.Filled.Lock, contentDescription = null, modifier = Modifier.size(13.dp), tint = MaterialTheme.colorScheme.secondary)
+                                                Spacer(Modifier.width(3.dp))
+                                                Text(
+                                                    tr(lang, "Completed · Locked", "Completada · Bloqueada"),
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = MaterialTheme.colorScheme.secondary
+                                                )
+                                            }
+                                        }
+                                    } else {
+                                        IconButton(
+                                            onClick = { editingAppointment = appt },
+                                            modifier = Modifier.size(28.dp)
+                                        ) {
+                                            Icon(Icons.Filled.Edit, contentDescription = tr(lang, "Edit", "Editar"), modifier = Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
+                                        }
+                                        IconButton(
+                                            onClick = { onDeleteAppointment(appt) },
+                                            modifier = Modifier.size(28.dp)
+                                        ) {
+                                            Icon(Icons.Filled.Delete, contentDescription = "Delete", modifier = Modifier.size(18.dp))
+                                        }
+                                    }
+                                }
+                            }
+
+                            Text(appt.clientName, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                            Text(appt.workSummary, style = MaterialTheme.typography.bodyMedium)
+
+                            if (appt.clientAddress.isNotBlank()) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.clickable { openInGoogleMaps(context, appt.clientAddress) }
+                                ) {
+                                    Icon(Icons.Filled.LocationOn, contentDescription = null, modifier = Modifier.size(15.dp), tint = MaterialTheme.colorScheme.primary)
+                                    Spacer(Modifier.width(4.dp))
+                                    Text(appt.clientAddress, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                                }
+                            }
+
+                            if (appt.notes.isNotBlank()) {
+                                Text("${tr(lang, "Note", "Nota")}: ${appt.notes}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+
+                            if (!isCompleted) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    val statuses = listOf(
+                                        "Programada" to tr(lang, "Scheduled", "Programada"),
+                                        "En camino" to tr(lang, "En Route", "En camino"),
+                                        "Completada" to tr(lang, "Completed", "Completada")
+                                    )
+                                    statuses.forEach { (dbVal, label) ->
+                                        FilterChip(
+                                            selected = appt.status == dbVal,
+                                            onClick = {
+                                                val updated = appt.copy(status = dbVal)
+                                                onUpdateAppointment(updated)
+                                                if (dbVal == "En camino") {
+                                                    scope.launch {
+                                                        sendOnTheWaySmsWithEta(
+                                                            context = context,
+                                                            appt = updated,
+                                                            brandName = settings.brandName,
+                                                            defaultStartAddress = settings.defaultStartAddress,
+                                                            lang = lang
+                                                        )
+                                                    }
+                                                } else if (dbVal == "Completada") {
+                                                    Toast.makeText(
+                                                        context,
+                                                        tr(lang, "Job marked as completed and locked", "Trabajo marcado como completado y bloqueado"),
+                                                        Toast.LENGTH_SHORT
+                                                    ).show()
+                                                }
+                                            },
+                                            label = { Text(label, style = MaterialTheme.typography.labelSmall) }
+                                        )
+                                    }
+                                }
+                            }
+
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                OutlinedButton(
+                                    onClick = { callPhoneNumber(context, appt.clientPhone) },
+                                    modifier = Modifier.weight(1f),
+                                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp)
+                                ) {
+                                    Icon(Icons.Filled.Phone, contentDescription = null, modifier = Modifier.size(15.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text(tr(lang, "Call", "Llamar"), maxLines = 1, style = MaterialTheme.typography.labelMedium)
+                                }
+                                OutlinedButton(
+                                    onClick = { openInGoogleMaps(context, appt.clientAddress) },
+                                    modifier = Modifier.weight(1f),
+                                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp)
+                                ) {
+                                    Icon(Icons.Filled.Map, contentDescription = null, modifier = Modifier.size(15.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text(tr(lang, "Map", "Mapa"), maxLines = 1, style = MaterialTheme.typography.labelMedium)
+                                }
+                                FilledTonalButton(
+                                    onClick = { addAppointmentToSystemCalendar(context, appt, settings.brandName) },
+                                    modifier = Modifier.weight(1.2f),
+                                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp)
+                                ) {
+                                    Icon(Icons.Filled.Event, contentDescription = null, modifier = Modifier.size(15.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text(tr(lang, "Calendar", "Calendario"), maxLines = 1, style = MaterialTheme.typography.labelMedium)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (isTablet) {
+        Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+            Box(Modifier.weight(1f).verticalScroll(rememberScrollState())) { agendaHeaderAndRoutePanel() }
+            VerticalDivider()
+            Box(Modifier.weight(1.2f)) { dayAppointmentsList() }
+        }
+    } else {
+        Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            agendaHeaderAndRoutePanel()
+            Box(Modifier.weight(1f)) { dayAppointmentsList() }
+        }
+    }
+}
+
+@Composable
+fun AppointmentFormDialog(
+    lang: String,
+    initialDateMillis: Long,
+    initialRawMessage: String = "",
+    existingAppointment: AppointmentEntity? = null,
+    clients: List<ClientEntity>,
+    quotes: List<QuoteEntity>,
+    onDismiss: () -> Unit,
+    onSave: (AppointmentEntity, Boolean) -> Unit
+) {
+    val context = LocalContext.current
+    val clipboard = LocalClipboardManager.current
+    val isEditing = existingAppointment != null
+
+    val initialParsed = remember(initialRawMessage, clients, existingAppointment) {
+        if (!isEditing && initialRawMessage.isNotBlank()) {
+            parseClientMessageToAppointment(initialRawMessage, initialDateMillis, clients)
+        } else null
+    }
+
+    val startCal = remember(initialDateMillis, initialParsed, existingAppointment) {
+        Calendar.getInstance().apply {
+            timeInMillis = existingAppointment?.scheduledAt
+                ?: initialParsed?.scheduledAtMillis
+                ?: initialDateMillis
+            if (!isEditing && initialParsed == null && get(Calendar.HOUR_OF_DAY) < 7) {
+                set(Calendar.HOUR_OF_DAY, 9)
+                set(Calendar.MINUTE, 0)
+            }
+        }
+    }
+
+    var rawMessageInput by remember { mutableStateOf(initialRawMessage) }
+    var year by remember { mutableStateOf(startCal.get(Calendar.YEAR)) }
+    var month by remember { mutableStateOf(startCal.get(Calendar.MONTH)) }
+    var day by remember { mutableStateOf(startCal.get(Calendar.DAY_OF_MONTH)) }
+    var hour by remember { mutableStateOf(startCal.get(Calendar.HOUR_OF_DAY)) }
+    var minute by remember { mutableStateOf(startCal.get(Calendar.MINUTE)) }
+
+    var clientName by remember { mutableStateOf(existingAppointment?.clientName ?: initialParsed?.name.orEmpty()) }
+    var clientPhone by remember {
+        mutableStateOf(
+            existingAppointment?.clientPhone?.filter { it.isDigit() }?.take(10)
+                ?: initialParsed?.phoneDigits.orEmpty()
+        )
+    }
+    var clientAddress by remember { mutableStateOf(existingAppointment?.clientAddress ?: initialParsed?.address.orEmpty()) }
+    var workSummary by remember { mutableStateOf(existingAppointment?.workSummary ?: initialParsed?.workSummary.orEmpty()) }
+    var notes by remember { mutableStateOf(existingAppointment?.notes ?: initialParsed?.notes.orEmpty()) }
+    var durationHoursStr by remember {
+        val initialMins = existingAppointment?.durationMinutes ?: 60
+        val hrsText = if (initialMins % 60 == 0) "${initialMins / 60}" else "%.1f".format(Locale.US, initialMins / 60.0)
+        mutableStateOf(hrsText)
+    }
+    var alsoSaveClient by remember { mutableStateOf(!isEditing) }
+
+    var clientMenuExpanded by remember { mutableStateOf(false) }
+    var quoteMenuExpanded by remember { mutableStateOf(false) }
+
+    val contactPickerLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.PickContact()
+    ) { contactUri ->
+        if (contactUri != null) {
+            try {
+                context.contentResolver.query(contactUri, null, null, null, null)?.use { cursor ->
+                    if (cursor.moveToFirst()) {
+                        val idIdx = cursor.getColumnIndex(ContactsContract.Contacts._ID)
+                        val nameIdx = cursor.getColumnIndex(ContactsContract.Contacts.DISPLAY_NAME)
+                        val hasPhoneIdx = cursor.getColumnIndex(ContactsContract.Contacts.HAS_PHONE_NUMBER)
+                        val contactId = if (idIdx >= 0) cursor.getString(idIdx) else ""
+                        val displayName = if (nameIdx >= 0) cursor.getString(nameIdx).orEmpty() else ""
+                        val hasPhone = if (hasPhoneIdx >= 0) cursor.getInt(hasPhoneIdx) > 0 else false
+
+                        if (displayName.isNotBlank()) clientName = displayName
+
+                        if (hasPhone && contactId.isNotBlank()) {
+                            context.contentResolver.query(
+                                ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
+                                null,
+                                "${ContactsContract.CommonDataKinds.Phone.CONTACT_ID} = ?",
+                                arrayOf(contactId),
+                                null
+                            )?.use { pCursor ->
+                                if (pCursor.moveToFirst()) {
+                                    val numIdx = pCursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.NUMBER)
+                                    if (numIdx >= 0) {
+                                        val rawNum = pCursor.getString(numIdx).orEmpty()
+                                        val digits = rawNum.filter { it.isDigit() }
+                                        clientPhone = if (digits.length == 11 && digits.startsWith("1")) {
+                                            digits.drop(1)
+                                        } else {
+                                            digits.take(10)
                                         }
                                     }
                                 }
@@ -744,1161 +2248,1163 @@ private fun ScheduleScreen(
                         }
                     }
                 }
-            }
-        }
-
-        Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f))) {
-            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    text = tr(lang, "Smart Daily Route Assistant", "Asistente Inteligente de Ruta Diaria"),
-                    fontWeight = FontWeight.Bold,
-                    style = MaterialTheme.typography.titleSmall
-                )
-                val stops = dayAppointments.mapNotNull { it.clientAddress.takeIf { addr -> addr.isNotBlank() } }
-                Button(
-                    onClick = {
-                        if (stops.isNotEmpty()) {
-                            val origin = settings.defaultStartAddress.ifBlank { stops.first() }
-                            val dest = stops.last()
-                            val waypoints = if (stops.size > 2) stops.drop(1).dropLast(1).joinToString("|") else ""
-                            val uriStr = buildString {
-                                append("https://www.google.com/maps/dir/?api=1")
-                                append("&origin=").append(URLEncoder.encode(origin, "UTF-8"))
-                                append("&destination=").append(URLEncoder.encode(dest, "UTF-8"))
-                                if (waypoints.isNotBlank()) {
-                                    append("&waypoints=").append(URLEncoder.encode(waypoints, "UTF-8"))
-                                }
-                            }
-                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(uriStr)))
-                        } else {
-                            Toast.makeText(context, tr(lang, "No addresses for selected day", "Sin direcciones para este día"), Toast.LENGTH_SHORT).show()
-                        }
-                    },
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Icon(Icons.Default.Route, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text(tr(lang, "Build Auto Route (${stops.size} stops)", "Generar Ruta (${stops.size} paradas)"))
-                }
-            }
-        }
-
-        dayAppointments.forEach { appt ->
-            val timeFmt = remember { SimpleDateFormat("hh:mm a", Locale.US) }
-            val endMs = appt.scheduledAt + appt.durationMinutes * 60_000L
-            val hrsLabel = if (appt.durationMinutes % 60 == 0) {
-                "${appt.durationMinutes / 60} hr"
-            } else {
-                "${appt.durationMinutes} min"
-            }
-
-            Card {
-                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = "${timeFmt.format(Date(appt.scheduledAt))} - ${timeFmt.format(Date(endMs))} ($hrsLabel)",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.secondary,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Row {
-                            IconButton(onClick = {
-                                editingAppt = appt
-                                showApptDialog = true
-                            }, modifier = Modifier.size(32.dp)) {
-                                Icon(Icons.Default.Edit, contentDescription = "Edit", modifier = Modifier.size(18.dp))
-                            }
-                            IconButton(onClick = {
-                                scope.launch { db.appointmentDao().delete(appt) }
-                            }, modifier = Modifier.size(32.dp)) {
-                                Icon(Icons.Default.Delete, contentDescription = "Delete", modifier = Modifier.size(18.dp))
-                            }
-                        }
-                    }
-
-                    Text(appt.clientName, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                    if (appt.clientAddress.isNotBlank()) {
-                        Text(
-                            text = formatAddressSuggestion(appt.clientAddress),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    Text(appt.workSummary, style = MaterialTheme.typography.bodyMedium)
-
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        listOf(
-                            "Programada" to tr(lang, "Scheduled", "Programada"),
-                            "En Ruta" to tr(lang, "En Route", "En Ruta"),
-                            "Completada" to tr(lang, "Completed", "Completada")
-                        ).forEach { (code, label) ->
-                            FilterChip(
-                                selected = appt.status == code,
-                                onClick = { scope.launch { db.appointmentDao().update(appt.copy(status = code)) } },
-                                label = { Text(label) }
-                            )
-                        }
-                    }
-
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(
-                            onClick = {
-                                if (appt.clientPhone.isNotBlank()) {
-                                    context.startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:${appt.clientPhone}")))
-                                }
-                            },
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Icon(Icons.Default.Call, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text(tr(lang, "Call", "Llamar"))
-                        }
-                        OutlinedButton(
-                            onClick = {
-                                if (appt.clientAddress.isNotBlank()) {
-                                    val q = URLEncoder.encode(appt.clientAddress, "UTF-8")
-                                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0?q=$q")))
-                                }
-                            },
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Icon(Icons.Default.Map, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text(tr(lang, "Map", "Mapa"))
-                        }
-                        FilledTonalButton(
-                            onClick = { onCreateQuoteForAppt(appt) },
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Icon(Icons.Default.Calculate, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text(tr(lang, "Quote", "Cotizar"))
-                        }
-                    }
-                }
+            } catch (e: Exception) {
+                Toast.makeText(context, "Error: ${e.message}", Toast.LENGTH_SHORT).show()
             }
         }
     }
 
-    if (showApptDialog) {
-        AppointmentEditorDialog(
-            initial = editingAppt,
-            defaultDateMillis = selectedDateMillis,
-            clients = clients,
-            quotes = quotes,
-            lang = lang,
-            onDismiss = { showApptDialog = false },
-            onSave = { savedAppt ->
-                scope.launch {
-                    if (savedAppt.id == 0L) {
-                        db.appointmentDao().insert(savedAppt)
-                    } else {
-                        db.appointmentDao().update(savedAppt)
-                    }
-                    showApptDialog = false
-                }
-            }
-        )
-    }
-}
-
-@Composable
-private fun AppointmentEditorDialog(
-    initial: AppointmentEntity?,
-    defaultDateMillis: Long,
-    clients: List<ClientEntity>,
-    quotes: List<QuoteEntity>,
-    lang: String,
-    onDismiss: () -> Unit,
-    onSave: (AppointmentEntity) -> Unit
-) {
-    val context = LocalContext.current
-    var rawSms by remember { mutableStateOf("") }
-    var clientName by remember { mutableStateOf(initial?.clientName ?: "") }
-    var clientPhone by remember { mutableStateOf(initial?.clientPhone ?: "") }
-    var clientAddress by remember { mutableStateOf(initial?.clientAddress ?: "") }
-    var workSummary by remember { mutableStateOf(initial?.workSummary ?: "Electrical service visit") }
-    var durationMinutes by remember { mutableIntStateOf(initial?.durationMinutes ?: 60) }
-    var scheduledAt by remember { mutableLongStateOf(initial?.scheduledAt ?: defaultDateMillis) }
-
-    val dateFmt = remember { SimpleDateFormat("MM/dd/yyyy", Locale.US) }
-    val timeFmt = remember { SimpleDateFormat("hh:mm a", Locale.US) }
-    val endTimePreview = remember(scheduledAt, durationMinutes) {
-        timeFmt.format(Date(scheduledAt + durationMinutes * 60_000L))
+    val contactsPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            contactPickerLauncher.launch(null)
+        } else {
+            Toast.makeText(context, tr(lang, "Enable Contacts permission to import sender", "Activa el permiso de Contactos para importar remitentes"), Toast.LENGTH_LONG).show()
+        }
     }
 
-    val matchingAddresses = remember(clientAddress, clients) {
-        val q = clientAddress.trim()
-        if (q.length < 2) emptyList()
-        else clients.mapNotNull { it.address.takeIf { a -> a.isNotBlank() && a.contains(q, ignoreCase = true) && !a.equals(q, ignoreCase = true) } }.distinct().take(3)
+    fun applyParsedText(textToParse: String) {
+        if (textToParse.isBlank()) {
+            Toast.makeText(context, tr(lang, "Paste client message first", "Pega primero el mensaje del cliente"), Toast.LENGTH_SHORT).show()
+            return
+        }
+        val parsed = parseClientMessageToAppointment(textToParse, initialDateMillis, clients)
+        if (parsed.name.isNotBlank()) clientName = parsed.name
+        if (parsed.phoneDigits.isNotBlank()) clientPhone = parsed.phoneDigits
+        if (parsed.address.isNotBlank()) clientAddress = parsed.address
+        if (parsed.workSummary.isNotBlank()) workSummary = parsed.workSummary
+        if (parsed.notes.isNotBlank() && notes.isBlank()) notes = parsed.notes
+
+        val c = Calendar.getInstance().apply { timeInMillis = parsed.scheduledAtMillis }
+        year = c.get(Calendar.YEAR)
+        month = c.get(Calendar.MONTH)
+        day = c.get(Calendar.DAY_OF_MONTH)
+        hour = c.get(Calendar.HOUR_OF_DAY)
+        minute = c.get(Calendar.MINUTE)
+        Toast.makeText(context, tr(lang, "Data extracted automatically", "Datos extraídos automáticamente"), Toast.LENGTH_SHORT).show()
+    }
+
+    val dateLabel = remember(year, month, day) {
+        val c = Calendar.getInstance().apply { set(year, month, day) }
+        SimpleDateFormat("MM/dd/yyyy", Locale.US).format(c.time)
+    }
+    val timeLabel = remember(hour, minute) {
+        val c = Calendar.getInstance().apply { set(Calendar.HOUR_OF_DAY, hour); set(Calendar.MINUTE, minute) }
+        SimpleDateFormat("hh:mm a", Locale.US).format(c.time)
     }
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(tr(lang, "Schedule Appointment", "Agendar Cita")) },
+        title = {
+            Text(
+                if (isEditing) tr(lang, "Edit Appointment", "Editar Cita")
+                else tr(lang, "Schedule Appointment", "Programar Cita")
+            )
+        },
         text = {
             Column(
-                modifier = Modifier.verticalScroll(rememberScrollState()),
+                Modifier.verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                OutlinedTextField(
-                    value = rawSms,
-                    onValueChange = { rawSms = it },
-                    label = { Text(tr(lang, "Message text (SMS / WhatsApp)", "Texto del mensaje (SMS / WhatsApp)")) },
-                    modifier = Modifier.fillMaxWidth(),
-                    maxLines = 3
-                )
+                if (!isEditing) {
+                    Card(
+                        Modifier.fillMaxWidth(),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.45f))
+                    ) {
+                        Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(tr(lang, "Smart Message Extractor", "Asistente de Extracción desde Mensaje"), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                            OutlinedTextField(
+                                value = rawMessageInput,
+                                onValueChange = { rawMessageInput = it },
+                                label = { Text(tr(lang, "Message text (SMS / WhatsApp)", "Texto del mensaje (Google Mensajes / WhatsApp)")) },
+                                placeholder = { Text("1200 W 49th St Hialeah FL 33012") },
+                                modifier = Modifier.fillMaxWidth(),
+                                minLines = 2,
+                                maxLines = 4
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                OutlinedButton(
+                                    onClick = {
+                                        val clip = clipboard.getText()?.text.orEmpty()
+                                        if (clip.isNotBlank()) {
+                                            rawMessageInput = clip
+                                            applyParsedText(clip)
+                                        } else {
+                                            Toast.makeText(context, tr(lang, "Clipboard is empty", "El portapapeles está vacío"), Toast.LENGTH_SHORT).show()
+                                        }
+                                    },
+                                    modifier = Modifier.weight(1f),
+                                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp)
+                                ) {
+                                    Icon(Icons.Filled.ContentPaste, contentDescription = null, modifier = Modifier.size(15.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text(tr(lang, "Paste & Extract", "Pegar y Extraer"), maxLines = 1, style = MaterialTheme.typography.labelSmall)
+                                }
+                                FilledTonalButton(
+                                    onClick = { applyParsedText(rawMessageInput) },
+                                    modifier = Modifier.weight(1f),
+                                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp)
+                                ) {
+                                    Icon(Icons.Filled.AutoAwesome, contentDescription = null, modifier = Modifier.size(15.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text(tr(lang, "Extract Data", "Extraer Datos"), maxLines = 1, style = MaterialTheme.typography.labelSmall)
+                                }
+                            }
+                        }
+                    }
+                }
+
+                OutlinedButton(
+                    onClick = {
+                        val hasContactsPerm = ContextCompat.checkSelfPermission(
+                            context,
+                            Manifest.permission.READ_CONTACTS
+                        ) == PackageManager.PERMISSION_GRANTED
+                        if (hasContactsPerm) {
+                            contactPickerLauncher.launch(null)
+                        } else {
+                            contactsPermissionLauncher.launch(Manifest.permission.READ_CONTACTS)
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(Icons.Filled.ContactPhone, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(tr(lang, "Pick from Phone Contacts", "Seleccionar de Contactos del Teléfono"))
+                }
+
+                if (clients.isNotEmpty()) {
+                    Box {
+                        OutlinedButton(onClick = { clientMenuExpanded = true }, modifier = Modifier.fillMaxWidth()) {
+                            Text(tr(lang, "Link Saved Client (${clients.size})", "Vincular cliente guardado (${clients.size})"))
+                        }
+                        DropdownMenu(expanded = clientMenuExpanded, onDismissRequest = { clientMenuExpanded = false }) {
+                            clients.forEach { c ->
+                                DropdownMenuItem(
+                                    text = { Text("${c.name} · ${c.address}") },
+                                    onClick = {
+                                        clientName = c.name
+                                        clientPhone = c.phone.filter { it.isDigit() }.take(10)
+                                        if (clientAddress.isBlank()) clientAddress = c.address
+                                        clientMenuExpanded = false
+                                    }
+                                )
+                            }
+                        }
+                    }
+                }
+
+                if (quotes.isNotEmpty()) {
+                    Box {
+                        OutlinedButton(onClick = { quoteMenuExpanded = true }, modifier = Modifier.fillMaxWidth()) {
+                            Text(tr(lang, "Link from Existing Estimate", "Vincular desde cotización existente"))
+                        }
+                        DropdownMenu(expanded = quoteMenuExpanded, onDismissRequest = { quoteMenuExpanded = false }) {
+                            quotes.take(15).forEach { q ->
+                                DropdownMenuItem(
+                                    text = { Text("${q.clientName} — ${q.serviceName.take(35)}") },
+                                    onClick = {
+                                        clientName = q.clientName
+                                        clientPhone = q.clientPhone.filter { it.isDigit() }.take(10)
+                                        if (clientAddress.isBlank()) clientAddress = q.clientAddress
+                                        workSummary = q.serviceName
+                                        quoteMenuExpanded = false
+                                    }
+                                )
+                            }
+                        }
+                    }
+                }
+
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(
                         onClick = {
-                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                            val clip = cm.primaryClip?.getItemAt(0)?.text?.toString().orEmpty()
-                            if (clip.isNotBlank()) rawSms = clip
+                            DatePickerDialog(context, { _, y, m, d ->
+                                year = y; month = m; day = d
+                            }, year, month, day).show()
                         },
                         modifier = Modifier.weight(1f)
-                    ) { Text(tr(lang, "Paste", "Pegar")) }
-
-                    FilledTonalButton(
-                        onClick = {
-                            val phoneMatch = Regex("""(\+?1?[-.\s]?\(?\d{3}\)?[-.\s]?\d{3}[-.\s]?\d{4})""").find(rawSms)
-                            if (phoneMatch != null) clientPhone = phoneMatch.value.trim()
-                            val addrMatch = Regex("""\d{2,6}\s+[A-Za-z0-9\s.#-]+(?:Ave|St|Rd|Dr|Blvd|Ln|Ct|Way|Pl|Ter|Cir)""", RegexOption.IGNORE_CASE).find(rawSms)
-                            if (addrMatch != null) clientAddress = formatAddressSuggestion(addrMatch.value)
-                            if (rawSms.isNotBlank()) workSummary = rawSms.lines().first().take(80)
-                        },
-                        modifier = Modifier.weight(1f)
-                    ) { Text(tr(lang, "Extract Data", "Extraer Datos")) }
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
+                    ) {
+                        Icon(Icons.Filled.CalendarToday, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text(dateLabel)
+                    }
                     OutlinedButton(
                         onClick = {
-                            val cal = Calendar.getInstance().apply { timeInMillis = scheduledAt }
-                            android.app.DatePickerDialog(
-                                context,
-                                { _, y, m, d ->
-                                    cal.set(y, m, d)
-                                    scheduledAt = cal.timeInMillis
-                                },
-                                cal.get(Calendar.YEAR),
-                                cal.get(Calendar.MONTH),
-                                cal.get(Calendar.DAY_OF_MONTH)
-                            ).show()
+                            TimePickerDialog(context, { _, h, min ->
+                                hour = h; minute = min
+                            }, hour, minute, false).show()
                         },
                         modifier = Modifier.weight(1f)
-                    ) { Text(dateFmt.format(Date(scheduledAt))) }
-
-                    OutlinedButton(
-                        onClick = {
-                            val cal = Calendar.getInstance().apply { timeInMillis = scheduledAt }
-                            android.app.TimePickerDialog(
-                                context,
-                                { _, h, min ->
-                                    cal.set(Calendar.HOUR_OF_DAY, h)
-                                    cal.set(Calendar.MINUTE, min)
-                                    scheduledAt = cal.timeInMillis
-                                },
-                                cal.get(Calendar.HOUR_OF_DAY),
-                                cal.get(Calendar.MINUTE),
-                                false
-                            ).show()
-                        },
-                        modifier = Modifier.weight(1f)
-                    ) { Text(timeFmt.format(Date(scheduledAt))) }
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Text(
-                        text = tr(lang, "Duration:", "Duración:"),
-                        style = MaterialTheme.typography.labelMedium
-                    )
-                    listOf(30 to "30 min", 60 to "1 hr", 120 to "2 hrs").forEach { (mins, lbl) ->
-                        FilterChip(
-                            selected = durationMinutes == mins,
-                            onClick = { durationMinutes = mins },
-                            label = { Text(lbl) }
-                        )
+                    ) {
+                        Icon(Icons.Filled.AccessTime, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text(timeLabel)
                     }
                 }
-                Text(
-                    text = tr(lang, "Ends at: $endTimePreview", "Finaliza a las: $endTimePreview"),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.secondary
-                )
 
                 OutlinedTextField(
                     value = clientName,
                     onValueChange = { clientName = it },
-                    label = { Text(tr(lang, "Customer Name", "Nombre del Cliente")) },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
+                    label = { Text(tr(lang, "Customer Name", "Nombre del cliente")) },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true
                 )
                 OutlinedTextField(
                     value = clientPhone,
-                    onValueChange = { clientPhone = it },
+                    onValueChange = { clientPhone = it.filter { c -> c.isDigit() }.take(10) },
                     label = { Text(tr(lang, "Phone (XXX) XXX-XXXX", "Teléfono (XXX) XXX-XXXX")) },
-                    singleLine = true,
+                    visualTransformation = UsPhoneVisualTransformation(),
+                    modifier = Modifier.fillMaxWidth(),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
-                    modifier = Modifier.fillMaxWidth()
+                    singleLine = true
                 )
                 OutlinedTextField(
                     value = clientAddress,
                     onValueChange = { clientAddress = it },
-                    label = { Text(tr(lang, "Job Address (for GPS route)", "Dirección de Obra (para ruta GPS)")) },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
+                    label = { Text(tr(lang, "Job Address (for GPS route)", "Dirección exacta (para ruta GPS)")) },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true
                 )
-                if (matchingAddresses.isNotEmpty()) {
-                    Row(
-                        modifier = Modifier.horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        matchingAddresses.forEach { addr ->
-                            SuggestionChip(
-                                onClick = { clientAddress = formatAddressSuggestion(addr) },
-                                label = { Text(formatAddressSuggestion(addr), maxLines = 1) }
-                            )
-                        }
-                    }
-                }
                 OutlinedTextField(
                     value = workSummary,
                     onValueChange = { workSummary = it },
-                    label = { Text(tr(lang, "Scope of Work", "Trabajo a Realizar")) },
+                    label = { Text(tr(lang, "Scope of Work", "Trabajo a realizar")) },
                     modifier = Modifier.fillMaxWidth(),
-                    maxLines = 2
+                    minLines = 2
                 )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = durationHoursStr,
+                        onValueChange = { durationHoursStr = it.filter { c -> c.isDigit() || c == '.' }.take(4) },
+                        label = { Text(tr(lang, "Duration (hrs)", "Duración (horas)")) },
+                        placeholder = { Text("1.5") },
+                        modifier = Modifier.weight(1f),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        singleLine = true
+                    )
+                    OutlinedTextField(
+                        value = notes,
+                        onValueChange = { notes = it },
+                        label = { Text(tr(lang, "Notes / Gate Code", "Notas / Gate code")) },
+                        modifier = Modifier.weight(1.4f),
+                        singleLine = true
+                    )
+                }
+
+                if (!isEditing) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(checked = alsoSaveClient, onCheckedChange = { alsoSaveClient = it })
+                        Text(tr(lang, "Also save to Clients directory", "Guardar también en directorio de Clientes"), style = MaterialTheme.typography.bodySmall)
+                    }
+                }
             }
         },
         confirmButton = {
             Button(
                 onClick = {
-                    if (clientName.isNotBlank()) {
-                        onSave(
-                            AppointmentEntity(
-                                id = initial?.id ?: 0L,
-                                clientName = clientName.trim(),
-                                clientPhone = clientPhone.trim(),
-                                clientAddress = formatAddressSuggestion(clientAddress),
-                                workSummary = workSummary.trim(),
-                                scheduledAt = scheduledAt,
-                                durationMinutes = durationMinutes,
-                                status = initial?.status ?: "Programada"
+                    val scheduledCal = Calendar.getInstance().apply {
+                        set(year, month, day, hour, minute, 0)
+                        set(Calendar.MILLISECOND, 0)
+                    }
+                    val hoursVal = durationHoursStr.toDoubleOrNull()?.coerceAtLeast(0.25) ?: 1.0
+                    val durationMins = (hoursVal * 60.0).roundToInt()
+                    val result = if (isEditing) {
+                        existingAppointment!!.copy(
+                            clientName = clientName.trim(),
+                            clientPhone = formatUsPhoneInput(clientPhone),
+                            clientAddress = clientAddress.trim(),
+                            workSummary = workSummary.trim().ifBlank { "Electrical service visit" },
+                            notes = notes.trim(),
+                            scheduledAt = scheduledCal.timeInMillis,
+                            durationMinutes = durationMins
+                        )
+                    } else {
+                        AppointmentEntity(
+                            clientName = clientName.trim(),
+                            clientPhone = formatUsPhoneInput(clientPhone),
+                            clientAddress = clientAddress.trim(),
+                            workSummary = workSummary.trim().ifBlank { "Electrical service visit" },
+                            notes = notes.trim(),
+                            scheduledAt = scheduledCal.timeInMillis,
+                            durationMinutes = durationMins
+                        )
+                    }
+                    onSave(result, alsoSaveClient)
+                },
+                enabled = clientName.isNotBlank()
+            ) {
+                Text(
+                    if (isEditing) tr(lang, "Save Changes", "Guardar Cambios")
+                    else tr(lang, "Save Appointment", "Guardar Cita")
+                )
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text(tr(lang, "Cancel", "Cancelar")) }
+        }
+    )
+}
+
+@Composable
+fun BusinessOverviewScreen(
+    lang: String,
+    quotes: List<QuoteEntity>,
+    appointments: List<AppointmentEntity>,
+    settings: EstimateSettings,
+    isTablet: Boolean
+) {
+    val context = LocalContext.current
+    val money = NumberFormat.getCurrencyInstance(Locale.US)
+    val dateFmt = remember { SimpleDateFormat("MM/dd/yyyy", Locale.US) }
+
+    var selectedPeriod by remember { mutableStateOf(1) }
+
+    val periodRange = remember(selectedPeriod) {
+        val now = Calendar.getInstance()
+        val start = Calendar.getInstance().apply {
+            set(Calendar.HOUR_OF_DAY, 0)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+            when (selectedPeriod) {
+                0 -> {
+                    firstDayOfWeek = Calendar.MONDAY
+                    set(Calendar.DAY_OF_WEEK, Calendar.MONDAY)
+                }
+                1 -> set(Calendar.DAY_OF_MONTH, 1)
+                2 -> {
+                    set(Calendar.DAY_OF_MONTH, 1)
+                    add(Calendar.MONTH, -5)
+                }
+                else -> timeInMillis = 0L
+            }
+        }
+        start.timeInMillis to now.timeInMillis
+    }
+
+    val periodLabel = when (selectedPeriod) {
+        0 -> tr(lang, "This Week", "Esta Semana")
+        1 -> tr(lang, "This Month", "Este Mes")
+        2 -> tr(lang, "Last 6 Months", "Últimos 6 Meses")
+        else -> tr(lang, "All Time", "Todo el Historial")
+    }
+
+    val rangeSubtitle = remember(selectedPeriod, periodRange) {
+        if (selectedPeriod == 3) {
+            tr(lang, "Complete Historical Record", "Registro Histórico Completo")
+        } else {
+            "${dateFmt.format(Date(periodRange.first))} – ${dateFmt.format(Date(periodRange.second))}"
+        }
+    }
+
+    val filteredQuotes = remember(quotes, periodRange, selectedPeriod) {
+        if (selectedPeriod == 3) quotes
+        else quotes.filter { it.createdAt in periodRange.first..periodRange.second }
+    }
+
+    val filteredAppointments = remember(appointments, periodRange, selectedPeriod) {
+        if (selectedPeriod == 3) appointments
+        else appointments.filter { it.scheduledAt in periodRange.first..periodRange.second }
+    }
+
+    val totalInvoiced = filteredQuotes.filter { it.status == "Facturada" }.sumOf { it.total }
+    val totalApproved = filteredQuotes.filter { it.status == "Aprobada" }.sumOf { it.total }
+    val totalPending = filteredQuotes.filter { it.status == "Pendiente" }.sumOf { it.total }
+    val completedJobs = filteredAppointments.count { it.status == "Completada" }
+
+    val monthlyData = remember(quotes) {
+        val fmt = SimpleDateFormat("MMM", Locale.US)
+        val result = mutableListOf<Triple<String, Double, Double>>()
+        for (i in 5 downTo 0) {
+            val c = Calendar.getInstance().apply {
+                set(Calendar.DAY_OF_MONTH, 1)
+                add(Calendar.MONTH, -i)
+            }
+            val year = c.get(Calendar.YEAR)
+            val month = c.get(Calendar.MONTH)
+            val label = fmt.format(c.time)
+
+            val inMonth = quotes.filter { q ->
+                val qc = Calendar.getInstance().apply { timeInMillis = q.createdAt }
+                qc.get(Calendar.YEAR) == year && qc.get(Calendar.MONTH) == month
+            }
+            val quotedSum = inMonth.sumOf { it.total }
+            val paidSum = inMonth.filter { it.status == "Facturada" }.sumOf { it.total }
+            result.add(Triple(label, quotedSum, paidSum))
+        }
+        result
+    }
+
+    val categoryStats = remember(filteredQuotes, lang) {
+        val categories = listOf(
+            "Receptáculos e interruptores" to tr(lang, "Outlets & Switches", "Receptáculos e interruptores"),
+            "Iluminación y ventilación" to tr(lang, "Lighting & Fans", "Iluminación y ventilación"),
+            "Circuitos nuevos" to tr(lang, "New Circuits & Mini-Splits", "Circuitos nuevos y Mini-Splits"),
+            "Paneles, protección y diagnóstico" to tr(lang, "Panels, Protection & Diagnostics", "Paneles, protección y diagnóstico")
+        )
+        categories.map { (catKey, displayCat) ->
+            val servicesInCat = ServiceCatalog.all.filter { it.category == catKey }
+            val matchedTotal = filteredQuotes.filter { q ->
+                servicesInCat.any { s -> q.serviceName.contains(s.nameEs, ignoreCase = true) || q.serviceName.contains(s.nameEn, ignoreCase = true) }
+            }.sumOf { it.total }
+            displayCat to matchedTotal
+        }
+    }
+
+    val kpiGrid: @Composable () -> Unit = {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Card(
+                    Modifier.weight(1f),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f))
+                ) {
+                    Column(Modifier.padding(14.dp)) {
+                        Text(tr(lang, "Invoiced", "Facturado"), style = MaterialTheme.typography.labelMedium)
+                        Text(money.format(totalInvoiced), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+                    }
+                }
+                Card(
+                    Modifier.weight(1f),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondary.copy(alpha = 0.14f))
+                ) {
+                    Column(Modifier.padding(14.dp)) {
+                        Text(tr(lang, "Approved", "Aprobado"), style = MaterialTheme.typography.labelMedium)
+                        Text(money.format(totalApproved), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.secondary)
+                    }
+                }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Card(Modifier.weight(1f)) {
+                    Column(Modifier.padding(14.dp)) {
+                        Text(tr(lang, "Pending", "Pendiente"), style = MaterialTheme.typography.labelMedium)
+                        Text(money.format(totalPending), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    }
+                }
+                Card(Modifier.weight(1f)) {
+                    Column(Modifier.padding(14.dp)) {
+                        Text(tr(lang, "Completed Jobs", "Citas Completadas"), style = MaterialTheme.typography.labelMedium)
+                        Text("$completedJobs / ${filteredAppointments.size}", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        }
+    }
+
+    val chartsSection: @Composable () -> Unit = {
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Card(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(tr(lang, "Monthly Trend (Last 6 Months)", "Evolución Mensual (Últimos 6 meses)"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Box(Modifier.size(10.dp).background(Color(0xFF90B8C7), RoundedCornerShape(2.dp)))
+                            Text(tr(lang, "Quoted", "Cotizado"), style = MaterialTheme.typography.bodySmall)
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Box(Modifier.size(10.dp).background(MaterialTheme.colorScheme.primary, RoundedCornerShape(2.dp)))
+                            Text(tr(lang, "Invoiced / Paid", "Facturado / Pagado"), style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+
+                    val primaryBarColor = MaterialTheme.colorScheme.primary
+                    val maxVal = (monthlyData.maxOfOrNull { maxOf(it.second, it.third) } ?: 1.0).coerceAtLeast(1.0)
+                    Canvas(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(150.dp)
+                            .padding(top = 8.dp)
+                    ) {
+                        val groupWidth = size.width / monthlyData.size
+                        val barWidth = (groupWidth * 0.28f).coerceAtMost(28f)
+                        val chartH = size.height - 12f
+
+                        monthlyData.forEachIndexed { idx, (_, quoted, paid) ->
+                            val centerX = idx * groupWidth + groupWidth / 2f
+                            val qHeight = ((quoted / maxVal) * chartH).toFloat()
+                            val pHeight = ((paid / maxVal) * chartH).toFloat()
+
+                            drawRoundRect(
+                                color = Color(0xFF90B8C7),
+                                topLeft = Offset(centerX - barWidth - 2f, chartH - qHeight),
+                                size = Size(barWidth, qHeight.coerceAtLeast(4f)),
+                                cornerRadius = CornerRadius(4f, 4f)
+                            )
+                            drawRoundRect(
+                                color = primaryBarColor,
+                                topLeft = Offset(centerX + 2f, chartH - pHeight),
+                                size = Size(barWidth, pHeight.coerceAtLeast(4f)),
+                                cornerRadius = CornerRadius(4f, 4f)
+                            )
+                        }
+                    }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceAround) {
+                        monthlyData.forEach { (month, _, _) ->
+                            Text(month, style = MaterialTheme.typography.labelSmall)
+                        }
+                    }
+                }
+            }
+
+            Card(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        "${tr(lang, "Revenue by Specialty", "Ingresos por Especialidad")} ($periodLabel)",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                    val maxCat = (categoryStats.maxOfOrNull { it.second } ?: 1.0).coerceAtLeast(1.0)
+                    categoryStats.forEach { (catName, amount) ->
+                        val ratio = (amount / maxCat).toFloat().coerceIn(0f, 1f)
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text(catName, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium)
+                                Text(money.format(amount), style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Bold)
+                            }
+                            LinearProgressIndicator(
+                                progress = { ratio },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(8.dp),
+                                color = MaterialTheme.colorScheme.secondary
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text(tr(lang, "Business Overview", "Resumen Financiero"), style = MaterialTheme.typography.titleLarge)
+                Text(rangeSubtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Button(
+                onClick = {
+                    try {
+                        val generated = BusinessReportPdf.create(
+                            context = context,
+                            periodLabel = periodLabel,
+                            rangeSubtitle = rangeSubtitle,
+                            quotes = filteredQuotes,
+                            appointments = filteredAppointments,
+                            brandName = settings.brandName,
+                            companyLicense = settings.companyLicense,
+                            companyPhone = settings.companyPhone,
+                            languageCode = lang
+                        )
+                        Toast.makeText(context, "PDF: ${generated.fileName}", Toast.LENGTH_SHORT).show()
+                        if (generated.uri != null) {
+                            shareReportPdf(context, generated.uri, periodLabel, settings.brandName, lang)
+                        }
+                    } catch (e: Exception) {
+                        Toast.makeText(context, "Error: ${e.message}", Toast.LENGTH_LONG).show()
+                    }
+                },
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
+            ) {
+                Icon(Icons.Filled.Print, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text(tr(lang, "Export PDF", "Exportar Informe"), maxLines = 1)
+            }
+        }
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            val periods = listOf(
+                0 to tr(lang, "This Week", "Esta Semana"),
+                1 to tr(lang, "This Month", "Este Mes"),
+                2 to tr(lang, "Last 6 Months", "Últimos 6 Meses"),
+                3 to tr(lang, "All Time", "Todo")
+            )
+            periods.forEach { (idx, label) ->
+                FilterChip(
+                    selected = selectedPeriod == idx,
+                    onClick = { selectedPeriod = idx },
+                    label = { Text(label) }
+                )
+            }
+        }
+
+        if (isTablet) {
+            Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                Box(Modifier.weight(1f)) { kpiGrid() }
+                Box(Modifier.weight(1.3f)) { chartsSection() }
+            }
+        } else {
+            kpiGrid()
+            chartsSection()
+        }
+    }
+}
+
+@Composable
+fun ClientsScreen(
+    lang: String,
+    clients: List<ClientEntity>,
+    isTablet: Boolean,
+    onSave: (String, String, String, String) -> Unit,
+    onUpdate: (ClientEntity) -> Unit,
+    onDelete: (ClientEntity) -> Unit
+) {
+    val context = LocalContext.current
+    var name by remember { mutableStateOf("") }
+    var phone by remember { mutableStateOf("") }
+    var email by remember { mutableStateOf("") }
+    var address by remember { mutableStateOf("") }
+    var editingClient by remember { mutableStateOf<ClientEntity?>(null) }
+
+    if (editingClient != null) {
+        EditClientDialog(
+            lang = lang,
+            client = editingClient!!,
+            onDismiss = { editingClient = null },
+            onConfirm = { updated ->
+                onUpdate(updated)
+                editingClient = null
+            }
+        )
+    }
+
+    val formContent: @Composable () -> Unit = {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(tr(lang, "Add New Client", "Registrar cliente"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            OutlinedTextField(
+                value = name,
+                onValueChange = { name = it },
+                label = { Text(tr(lang, "Client Name", "Nombre del cliente")) },
+                modifier = Modifier.fillMaxWidth(),
+                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
+                singleLine = true
+            )
+            OutlinedTextField(
+                value = phone,
+                onValueChange = { phone = it.filter { c -> c.isDigit() }.take(10) },
+                label = { Text(tr(lang, "Phone (XXX) XXX-XXXX", "Teléfono (XXX) XXX-XXXX")) },
+                visualTransformation = UsPhoneVisualTransformation(),
+                modifier = Modifier.fillMaxWidth(),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                singleLine = true
+            )
+            OutlinedTextField(
+                value = email,
+                onValueChange = { email = it },
+                label = { Text(tr(lang, "Email (for PDF delivery)", "Email (para envío PDF)")) },
+                modifier = Modifier.fillMaxWidth(),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+                singleLine = true
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                OutlinedTextField(
+                    value = address,
+                    onValueChange = { address = it },
+                    label = { Text(tr(lang, "Job Address", "Dirección exacta del trabajo")) },
+                    modifier = Modifier.weight(1f),
+                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
+                    singleLine = true
+                )
+                FilledTonalIconButton(
+                    onClick = { openInGoogleMaps(context, address) },
+                    modifier = Modifier.size(52.dp)
+                ) {
+                    Icon(Icons.Filled.LocationOn, contentDescription = "Verify in Google Maps")
+                }
+            }
+            Button(
+                onClick = {
+                    if (name.isNotBlank()) {
+                        onSave(name.trim(), phone, email.trim(), address.trim())
+                        name = ""; phone = ""; email = ""; address = ""
+                    }
+                },
+                modifier = Modifier.fillMaxWidth()
+            ) { Text(tr(lang, "Save Client", "Guardar cliente")) }
+        }
+    }
+
+    val listContent: @Composable () -> Unit = {
+        Column(Modifier.fillMaxSize()) {
+            Text(tr(lang, "Saved Clients (${clients.size})", "Clientes guardados (${clients.size})"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.height(6.dp))
+            LazyColumn {
+                items(clients, key = { it.id }) { c ->
+                    ListItem(
+                        headlineContent = { Text(c.name, fontWeight = FontWeight.SemiBold) },
+                        supportingContent = {
+                            Text(listOf(c.phone, c.email, c.address).filter { it.isNotBlank() }.joinToString(" · "))
+                        },
+                        trailingContent = {
+                            Row {
+                                IconButton(onClick = { editingClient = c }) {
+                                    Icon(Icons.Filled.Edit, contentDescription = tr(lang, "Edit client", "Editar cliente"), tint = MaterialTheme.colorScheme.secondary)
+                                }
+                                if (c.address.isNotBlank()) {
+                                    IconButton(onClick = { openInGoogleMaps(context, c.address) }) {
+                                        Icon(Icons.Filled.Map, contentDescription = "Open in Maps", tint = MaterialTheme.colorScheme.primary)
+                                    }
+                                }
+                                IconButton(onClick = { onDelete(c) }) {
+                                    Icon(Icons.Filled.Delete, contentDescription = tr(lang, "Delete", "Eliminar"))
+                                }
+                            }
+                        }
+                    )
+                }
+            }
+        }
+    }
+
+    if (isTablet) {
+        Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+            Box(Modifier.weight(1f)) { formContent() }
+            VerticalDivider()
+            Box(Modifier.weight(1.2f)) { listContent() }
+        }
+    } else {
+        Column(Modifier.fillMaxSize()) {
+            formContent()
+            Spacer(Modifier.height(12.dp))
+            listContent()
+        }
+    }
+}
+
+@Composable
+fun EditClientDialog(
+    lang: String,
+    client: ClientEntity,
+    onDismiss: () -> Unit,
+    onConfirm: (ClientEntity) -> Unit
+) {
+    val context = LocalContext.current
+    var editName by remember { mutableStateOf(client.name) }
+    var editPhone by remember { mutableStateOf(client.phone.filter { it.isDigit() }.take(10)) }
+    var editEmail by remember { mutableStateOf(client.email) }
+    var editAddress by remember { mutableStateOf(client.address) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(tr(lang, "Edit Client Details", "Editar Datos del Cliente")) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = editName,
+                    onValueChange = { editName = it },
+                    label = { Text(tr(lang, "Client Name", "Nombre del cliente")) },
+                    modifier = Modifier.fillMaxWidth(),
+                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
+                    singleLine = true
+                )
+                OutlinedTextField(
+                    value = editPhone,
+                    onValueChange = { editPhone = it.filter { c -> c.isDigit() }.take(10) },
+                    label = { Text(tr(lang, "Phone (XXX) XXX-XXXX", "Teléfono (XXX) XXX-XXXX")) },
+                    visualTransformation = UsPhoneVisualTransformation(),
+                    modifier = Modifier.fillMaxWidth(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                    singleLine = true
+                )
+                OutlinedTextField(
+                    value = editEmail,
+                    onValueChange = { editEmail = it },
+                    label = { Text("Email") },
+                    modifier = Modifier.fillMaxWidth(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+                    singleLine = true
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    OutlinedTextField(
+                        value = editAddress,
+                        onValueChange = { editAddress = it },
+                        label = { Text(tr(lang, "Address", "Dirección")) },
+                        modifier = Modifier.weight(1f),
+                        singleLine = true
+                    )
+                    FilledTonalIconButton(
+                        onClick = { openInGoogleMaps(context, editAddress) },
+                        modifier = Modifier.size(48.dp)
+                    ) {
+                        Icon(Icons.Filled.LocationOn, contentDescription = "Maps")
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    if (editName.isNotBlank()) {
+                        onConfirm(
+                            client.copy(
+                                name = editName.trim(),
+                                phone = formatUsPhoneInput(editPhone),
+                                email = editEmail.trim(),
+                                address = editAddress.trim()
                             )
                         )
                     }
                 },
-                enabled = clientName.isNotBlank()
-            ) {
-                Text(tr(lang, "Save Appointment", "Guardar Cita"))
-            }
+                enabled = editName.isNotBlank()
+            ) { Text(tr(lang, "Save Changes", "Guardar Cambios")) }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text(tr(lang, "Cancel", "Cancelar"))
-            }
+            TextButton(onClick = onDismiss) { Text(tr(lang, "Cancel", "Cancelar")) }
         }
     )
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun EstimateScreen(
-    db: AppDatabase,
-    clients: List<ClientEntity>,
-    settings: AppSettingsEntity,
+fun QuoteScreen(
     lang: String,
-    prefillClient: ClientEntity?,
-    prefillAppt: AppointmentEntity?,
-    onClearPrefill: () -> Unit,
-    onSaved: () -> Unit
+    clients: List<ClientEntity>,
+    settings: EstimateSettings,
+    isTablet: Boolean,
+    editingQuote: QuoteEntity? = null,
+    onCancelEdit: () -> Unit = {},
+    onSave: (QuoteEntity) -> Unit
 ) {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    val money = remember { NumberFormat.getCurrencyInstance(Locale.US) }
-
-    var clientName by remember { mutableStateOf("") }
+    var client by remember { mutableStateOf("") }
     var clientPhone by remember { mutableStateOf("") }
     var clientEmail by remember { mutableStateOf("") }
     var clientAddress by remember { mutableStateOf("") }
-    var selectedLines by remember { mutableStateOf<List<SelectedServiceLine>>(emptyList()) }
-    var descEn by remember { mutableStateOf("") }
-    var descEs by remember { mutableStateOf("") }
-    var observations by remember { mutableStateOf("") }
-    var globalMultiplierText by remember { mutableStateOf("1") }
-    var extraMaterialsText by remember { mutableStateOf("0") }
-    var taxOrPermitText by remember { mutableStateOf("0") }
+    var clientExpanded by remember { mutableStateOf(false) }
+
+    val selectedQuantities = remember { mutableStateMapOf<Int, Int>() }
+    val selectedHours = remember { mutableStateMapOf<Int, Double>() }
+    val hourTextInputs = remember { mutableStateMapOf<Int, String>() }
+
     var showCatalogSheet by remember { mutableStateOf(false) }
-    var showClientPicker by remember { mutableStateOf(false) }
-    var catalogQuery by remember { mutableStateOf("") }
-    var selectedCategory by remember { mutableStateOf("ALL") }
+    var searchQuery by remember { mutableStateOf("") }
+    var descEs by remember { mutableStateOf("") }
+    var descEn by remember { mutableStateOf("") }
+    var notes by remember { mutableStateOf("") }
+    var qty by remember { mutableStateOf("1") }
+    var extraMaterials by remember { mutableStateOf("0") }
+    var customTotalOverride by remember { mutableStateOf("") }
+    var servicesModifiedDuringEdit by remember { mutableStateOf(false) }
+    var materialSearchQuery by remember { mutableStateOf("") }
+    val attachedPhotos = remember { mutableStateListOf<String>() }
+    var pendingCameraFile by remember { mutableStateOf<File?>(null) }
+    var pendingLensFile by remember { mutableStateOf<File?>(null) }
+    var pendingCameraAction by remember { mutableStateOf<(() -> Unit)?>(null) }
 
-    LaunchedEffect(prefillClient) {
-        prefillClient?.let {
-            clientName = it.name
-            clientPhone = it.phone
-            clientEmail = it.email
-            clientAddress = formatAddressSuggestion(it.address)
-            onClearPrefill()
+    LaunchedEffect(editingQuote) {
+        if (editingQuote != null) {
+            client = editingQuote.clientName
+            clientPhone = editingQuote.clientPhone.filter { it.isDigit() }.take(10)
+            clientEmail = editingQuote.clientEmail
+            clientAddress = editingQuote.clientAddress
+            descEs = editingQuote.descriptionEs
+            descEn = editingQuote.descriptionEn
+            notes = editingQuote.observations
+            qty = if (editingQuote.quantity % 1.0 == 0.0) {
+                editingQuote.quantity.toInt().toString()
+            } else {
+                editingQuote.quantity.toString()
+            }
+            extraMaterials = "0"
+            customTotalOverride = "%.2f".format(Locale.US, editingQuote.total)
+            servicesModifiedDuringEdit = false
+
+            selectedQuantities.clear()
+            selectedHours.clear()
+            hourTextInputs.clear()
+            editingQuote.serviceName.split(" / ").forEach { part ->
+                val qtyMatch = Regex("""^\(x(\d+)\)\s*(.+)$""").find(part.trim())
+                val parsedCount = qtyMatch?.groupValues?.get(1)?.toIntOrNull() ?: 1
+                val cleanNames = (qtyMatch?.groupValues?.get(2) ?: part.trim())
+                    .split("|")
+                    .map { it.trim() }
+                val matchedSvc = ServiceCatalog.all.find { svc ->
+                    cleanNames.any { n ->
+                        svc.nameEn.equals(n, ignoreCase = true) || svc.nameEs.equals(n, ignoreCase = true)
+                    }
+                }
+                if (matchedSvc != null) {
+                    selectedQuantities[matchedSvc.id] = parsedCount
+                    selectedHours[matchedSvc.id] = matchedSvc.hours
+                    hourTextInputs[matchedSvc.id] = matchedSvc.hours.toString()
+                }
+            }
+
+            attachedPhotos.clear()
+            editingQuote.photoUris.split("|")
+                .filter { it.isNotBlank() && File(it).exists() }
+                .forEach { attachedPhotos.add(it) }
+        } else {
+            client = ""
+            clientPhone = ""
+            clientEmail = ""
+            clientAddress = ""
+            selectedQuantities.clear()
+            selectedHours.clear()
+            hourTextInputs.clear()
+            descEs = ""
+            descEn = ""
+            notes = ""
+            qty = "1"
+            extraMaterials = "0"
+            customTotalOverride = ""
+            servicesModifiedDuringEdit = false
+            attachedPhotos.clear()
         }
     }
 
-    LaunchedEffect(prefillAppt) {
-        prefillAppt?.let {
-            clientName = it.clientName
-            clientPhone = it.clientPhone
-            clientAddress = formatAddressSuggestion(it.clientAddress)
-            observations = it.workSummary
-            onClearPrefill()
+    val cameraPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            pendingCameraAction?.invoke()
+        } else {
+            Toast.makeText(context, tr(lang, "Enable Camera permission in Settings", "Habilita el permiso de Cámara en Ajustes"), Toast.LENGTH_LONG).show()
+        }
+        pendingCameraAction = null
+    }
+
+    fun launchWithCameraPermission(action: () -> Unit) {
+        val hasCameraPerm = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.CAMERA
+        ) == PackageManager.PERMISSION_GRANTED
+        if (hasCameraPerm) {
+            action()
+        } else {
+            pendingCameraAction = action
+            cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
         }
     }
 
-    val crewHourlyCost = settings.leadRate + settings.helperRate + settings.overheadPerHour
-    val marginFraction = (settings.targetMarginPercent / 100.0).coerceIn(0.0, 0.85)
-    val reserveFactor = 1.0 + (settings.reservePercent / 100.0)
-    val multiplier = globalMultiplierText.toDoubleOrNull()?.coerceAtLeast(0.1) ?: 1.0
-    val extraMaterials = extraMaterialsText.toDoubleOrNull()?.coerceAtLeast(0.0) ?: 0.0
-    val taxOrPermit = taxOrPermitText.toDoubleOrNull()?.coerceAtLeast(0.0) ?: 0.0
-
-    val totalHours = selectedLines.sumOf { it.customHours * it.qty }
-    val linesBaseCost = selectedLines.sumOf { line ->
-        val rawLineCost = ((line.customHours * crewHourlyCost) + line.customMaterials) * line.qty * reserveFactor
-        val pricedLine = (rawLineCost / (1.0 - marginFraction)) + line.customAdjustment
-        pricedLine.coerceAtLeast(0.0)
+    val galleryPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetMultipleContents()) { uris ->
+        uris.take(6 - attachedPhotos.size).forEach { uri ->
+            saveUriToInternalFile(context, uri, "gal")?.let { attachedPhotos.add(it) }
+        }
     }
-    val rawSubtotal = (linesBaseCost * multiplier) + extraMaterials
-    val afterMinimum = if (settings.applyMinimumVisitCharge && selectedLines.isNotEmpty() && rawSubtotal < settings.minimumVisitCharge) {
-        settings.minimumVisitCharge
+
+    val cameraLauncher = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { success ->
+        val file = pendingCameraFile
+        if (success && file != null && file.exists() && attachedPhotos.size < 6) {
+            attachedPhotos.add(file.absolutePath)
+        }
+    }
+
+    val lensCameraLauncher = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { success ->
+        val file = pendingLensFile
+        if (success && file != null && file.exists()) {
+            try {
+                val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+                launchVisualIdentifier(context, uri)
+            } catch (e: Exception) {
+                Toast.makeText(context, "Error: ${e.message}", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    val lensGalleryLauncher = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null) {
+            launchVisualIdentifier(context, uri)
+        }
+    }
+
+    val selectedWithQty = ServiceCatalog.all.mapNotNull { svc ->
+        val count = selectedQuantities[svc.id] ?: 0
+        if (count > 0) svc to count else null
+    }
+
+    val globalMultiplier = qty.toDoubleOrNull()?.coerceAtLeast(0.0) ?: 0.0
+    val additionalMaterials = extraMaterials.toDoubleOrNull()?.coerceAtLeast(0.0) ?: 0.0
+
+    val laborHours = selectedWithQty.sumOf { (svc, count) ->
+        val unitHours = selectedHours[svc.id] ?: svc.hours
+        unitHours * count
+    }
+    val materials = selectedWithQty.sumOf { (svc, count) -> svc.materials * count } + additionalMaterials
+    val cost = (laborHours * settings.hourlyOperatingCost + materials) * globalMultiplier
+    val margin = settings.marginPercent / 100.0
+    val rawTotal = if (cost > 0 && margin < 1) cost / (1 - margin) else 0.0
+    val calculatedTotal = if (settings.applyMinimumVisit && rawTotal > 0 && rawTotal < settings.minimumVisit) {
+        settings.minimumVisit
     } else {
-        rawSubtotal
-    }
-    val grandTotal = afterMinimum + taxOrPermit
-
-    val addressSuggestions = remember(clientAddress, clients) {
-        val q = clientAddress.trim()
-        if (q.length < 2) emptyList()
-        else clients.mapNotNull { it.address.takeIf { a -> a.isNotBlank() && a.contains(q, ignoreCase = true) && !a.equals(q, ignoreCase = true) } }.distinct().take(3)
+        rawTotal
     }
 
-    fun regenerateScope(lines: List<SelectedServiceLine>) {
-        if (lines.isEmpty()) return
-        val bulletsEn = lines.joinToString("\n") { "• (x${formatNumberClean(it.qty)}) ${it.service.nameEn}" }
-        val bulletsEs = lines.joinToString("\n") { "• (x${formatNumberClean(it.qty)}) ${it.service.nameEs}" }
-        descEn = "General Scope of Electrical Work:\nSupply of UL-listed materials and professional installation/service of:\n$bulletsEn\nAll work performed in strict compliance with the National Electrical Code (NEC), including final voltage, continuity, and safety testing."
-        descEs = "Descripción General del Trabajo Eléctrico:\nSuministro de materiales certificados UL e instalación/servicio profesional de:\n$bulletsEs\nTodo el trabajo se ejecutará conforme al Código Eléctrico Nacional (NEC), incluyendo pruebas finales de voltaje, continuidad y seguridad."
+    val total = if (editingQuote != null && !servicesModifiedDuringEdit) {
+        customTotalOverride.toDoubleOrNull() ?: calculatedTotal
+    } else {
+        calculatedTotal
     }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Text(
-                text = tr(lang, "New Estimate", "Nueva Cotización"),
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.Bold
-            )
-            OutlinedButton(onClick = { showClientPicker = true }) {
-                Icon(Icons.Default.PersonSearch, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(6.dp))
-                Text(tr(lang, "Link Saved Customer", "Vincular Cliente"))
+    val money = NumberFormat.getCurrencyInstance(Locale.US)
+    val serviceNamesEs = selectedWithQty.joinToString("\n") { (svc, count) ->
+        val p = if (count > 1) "(x$count) " else ""
+        "• $p${svc.nameEs}"
+    }
+    val serviceNamesEn = selectedWithQty.joinToString("\n") { (svc, count) ->
+        val p = if (count > 1) "(x$count) " else ""
+        "• $p${svc.nameEn}"
+    }
+
+    fun updateServiceQuantityAndRefreshAi(serviceId: Int, newCount: Int) {
+        servicesModifiedDuringEdit = true
+        if (newCount <= 0) {
+            selectedQuantities.remove(serviceId)
+            selectedHours.remove(serviceId)
+            hourTextInputs.remove(serviceId)
+        } else {
+            selectedQuantities[serviceId] = newCount.coerceAtMost(99)
+            if (!selectedHours.containsKey(serviceId)) {
+                val defaultHrs = ServiceCatalog.all.find { it.id == serviceId }?.hours ?: 1.0
+                selectedHours[serviceId] = defaultHrs
+                hourTextInputs[serviceId] = defaultHrs.toString()
             }
         }
-
-        OutlinedTextField(
-            value = clientName,
-            onValueChange = { clientName = it },
-            label = { Text(tr(lang, "Customer Name", "Nombre del Cliente")) },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth()
-        )
-
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            OutlinedTextField(
-                value = clientPhone,
-                onValueChange = { clientPhone = it },
-                label = { Text(tr(lang, "Phone (XXX) XXX-XXXX", "Teléfono (XXX) XXX-XXXX")) },
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
-                modifier = Modifier.weight(1f)
-            )
-            OutlinedTextField(
-                value = clientEmail,
-                onValueChange = { clientEmail = it },
-                label = { Text("Email") },
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
-                modifier = Modifier.weight(1f)
-            )
+        val updatedSelection = ServiceCatalog.all.mapNotNull { svc ->
+            val c = selectedQuantities[svc.id] ?: 0
+            if (c > 0) svc to c else null
         }
-
-        OutlinedTextField(
-            value = clientAddress,
-            onValueChange = { clientAddress = it },
-            label = { Text(tr(lang, "Job Address", "Dirección de Obra")) },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth()
-        )
-
-        if (addressSuggestions.isNotEmpty()) {
-            Row(
-                modifier = Modifier.horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                addressSuggestions.forEach { addr ->
-                    SuggestionChip(
-                        onClick = { clientAddress = formatAddressSuggestion(addr) },
-                        label = { Text(formatAddressSuggestion(addr), maxLines = 1) }
-                    )
-                }
-            }
-        }
-
-        Button(
-            onClick = { showCatalogSheet = true },
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Icon(Icons.Default.Search, contentDescription = null, modifier = Modifier.size(18.dp))
-            Spacer(Modifier.width(6.dp))
-            Text(tr(lang, "Browse & Add Services (${ServiceCatalog.all.size})", "Explorar y Agregar Servicios (${ServiceCatalog.all.size})"))
-        }
-
-        if (selectedLines.isNotEmpty()) {
-            Text(
-                text = tr(lang, "Selected Services & Competitive Price Tuning", "Servicios Seleccionados y Ajuste Fino de Precios"),
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.primary
-            )
-
-            selectedLines.forEachIndexed { idx, line ->
-                val rawLineCost = ((line.customHours * crewHourlyCost) + line.customMaterials) * line.qty * reserveFactor
-                val linePrice = ((rawLineCost / (1.0 - marginFraction)) + line.customAdjustment).coerceAtLeast(0.0)
-
-                Card(
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
-                ) {
-                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = if (lang == "es") line.service.nameEs else line.service.nameEn,
-                                    fontWeight = FontWeight.Bold,
-                                    style = MaterialTheme.typography.titleSmall
-                                )
-                                Text(
-                                    text = "${tr(lang, "Line Price", "Precio Línea")}: ${money.format(linePrice)}",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.secondary,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            }
-                            IconButton(onClick = {
-                                val updated = selectedLines.toMutableList().apply { removeAt(idx) }
-                                selectedLines = updated
-                                regenerateScope(updated)
-                            }) {
-                                Icon(Icons.Default.DeleteOutline, contentDescription = "Remove")
-                            }
-                        }
-
-                        // Controles de Cantidad y Cuartos de Hora (0.25h)
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Text(tr(lang, "Qty:", "Cant:"), style = MaterialTheme.typography.labelMedium)
-                                OutlinedButton(
-                                    onClick = {
-                                        val nextQty = (line.qty - 1.0).coerceAtLeast(1.0)
-                                        val updated = selectedLines.toMutableList().apply { this[idx] = line.copy(qty = nextQty) }
-                                        selectedLines = updated
-                                        regenerateScope(updated)
-                                    },
-                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                                    modifier = Modifier.height(32.dp)
-                                ) { Text("-") }
-                                Text(formatNumberClean(line.qty), fontWeight = FontWeight.Bold)
-                                OutlinedButton(
-                                    onClick = {
-                                        val nextQty = line.qty + 1.0
-                                        val updated = selectedLines.toMutableList().apply { this[idx] = line.copy(qty = nextQty) }
-                                        selectedLines = updated
-                                        regenerateScope(updated)
-                                    },
-                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                                    modifier = Modifier.height(32.dp)
-                                ) { Text("+") }
-                            }
-
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Text(tr(lang, "Hrs (0.25):", "Hrs (0.25):"), style = MaterialTheme.typography.labelMedium)
-                                OutlinedButton(
-                                    onClick = {
-                                        val nextH = stepQuarterHour(line.customHours, -0.25)
-                                        selectedLines = selectedLines.toMutableList().apply { this[idx] = line.copy(customHours = nextH) }
-                                    },
-                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                                    modifier = Modifier.height(32.dp)
-                                ) { Text("-0.25") }
-                                Text(String.format(Locale.US, "%.2fh", line.customHours), fontWeight = FontWeight.Bold)
-                                OutlinedButton(
-                                    onClick = {
-                                        val nextH = stepQuarterHour(line.customHours, 0.25)
-                                        selectedLines = selectedLines.toMutableList().apply { this[idx] = line.copy(customHours = nextH) }
-                                    },
-                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                                    modifier = Modifier.height(32.dp)
-                                ) { Text("+0.25") }
-                            }
-                        }
-
-                        // Edición directa de Material Base ($) y Ajuste Competitivo ($) para mejorar precio al cliente
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            OutlinedTextField(
-                                value = line.customMaterials.toString(),
-                                onValueChange = { raw ->
-                                    val mat = raw.toDoubleOrNull()?.coerceAtLeast(0.0) ?: 0.0
-                                    selectedLines = selectedLines.toMutableList().apply { this[idx] = line.copy(customMaterials = mat) }
-                                },
-                                label = { Text(tr(lang, "Base Materials ($)", "Material Base ($)")) },
-                                singleLine = true,
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                                modifier = Modifier.weight(1f)
-                            )
-                            OutlinedTextField(
-                                value = if (line.customAdjustment == 0.0) "" else line.customAdjustment.toString(),
-                                onValueChange = { raw ->
-                                    val adj = raw.toDoubleOrNull() ?: 0.0
-                                    selectedLines = selectedLines.toMutableList().apply { this[idx] = line.copy(customAdjustment = adj) }
-                                },
-                                label = { Text(tr(lang, "Price Adj / Disc ($)", "Ajuste / Desc. ($)")) },
-                                singleLine = true,
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                                modifier = Modifier.weight(1f)
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
-        OutlinedTextField(
-            value = if (lang == "es") descEs else descEn,
-            onValueChange = { if (lang == "es") descEs = it else descEn = it },
-            label = { Text(tr(lang, "Scope of Work Description", "Descripción del Alcance")) },
-            modifier = Modifier.fillMaxWidth(),
-            minLines = 3
-        )
-
-        OutlinedTextField(
-            value = observations,
-            onValueChange = { observations = it },
-            label = { Text(tr(lang, "Job Notes / Observations", "Notas / Observaciones")) },
-            modifier = Modifier.fillMaxWidth(),
-            maxLines = 2
-        )
-
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedTextField(
-                value = globalMultiplierText,
-                onValueChange = { globalMultiplierText = it },
-                label = { Text(tr(lang, "Multiplier", "Multiplicador")) },
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                modifier = Modifier.weight(1f)
-            )
-            OutlinedTextField(
-                value = extraMaterialsText,
-                onValueChange = { extraMaterialsText = it },
-                label = { Text(tr(lang, "Extra Materials $", "Material Extra $")) },
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                modifier = Modifier.weight(1f)
-            )
-            OutlinedTextField(
-                value = taxOrPermitText,
-                onValueChange = { taxOrPermitText = it },
-                label = { Text(tr(lang, "Tax / Permits $", "Impuestos / Permisos $")) },
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                modifier = Modifier.weight(1f)
-            )
-        }
-
-        Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.6f))) {
-            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(tr(lang, "Estimate Summary", "Resumen de Cotización"), fontWeight = FontWeight.Bold)
-                Text("${tr(lang, "Estimated Hours", "Horas Estimadas")}: ${String.format(Locale.US, "%.2f", totalHours)} h")
-                if (extraMaterials > 0.0) {
-                    Text(
-                        text = "${tr(lang, "Extra Materials (Shown on Invoice/PDF)", "Material Extra (Visible en Factura/PDF)")}: ${money.format(extraMaterials)}",
-                        color = MaterialTheme.colorScheme.primary,
-                        fontWeight = FontWeight.Medium
-                    )
-                }
-                if (taxOrPermit > 0.0) {
-                    Text("${tr(lang, "Tax / Permits", "Impuestos / Permisos")}: ${money.format(taxOrPermit)}")
-                }
-                Text(
-                    text = "TOTAL: ${money.format(grandTotal)}",
-                    style = MaterialTheme.typography.headlineSmall,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.primary
-                )
-            }
-        }
-
-        Button(
-            onClick = {
-                if (clientName.isNotBlank() && selectedLines.isNotEmpty()) {
-                    scope.launch {
-                        val combinedNames = selectedLines.joinToString(" / ") { line ->
-                            "(x${formatNumberClean(line.qty)}) ${line.service.nameEn} | ${line.service.nameEs}"
-                        }
-                        val quote = QuoteEntity(
-                            clientName = clientName.trim(),
-                            clientPhone = clientPhone.trim(),
-                            clientEmail = clientEmail.trim(),
-                            clientAddress = formatAddressSuggestion(clientAddress),
-                            serviceName = combinedNames,
-                            descriptionEn = descEn,
-                            descriptionEs = descEs,
-                            observations = observations.trim(),
-                            quantity = selectedLines.sumOf { it.qty },
-                            multiplier = multiplier,
-                            extraMaterials = extraMaterials,
-                            total = grandTotal,
-                            status = "Pendiente"
-                        )
-                        db.quoteDao().insert(quote)
-                        Toast.makeText(context, tr(lang, "Estimate saved", "Cotización guardada"), Toast.LENGTH_SHORT).show()
-                        onSaved()
-                    }
-                }
-            },
-            enabled = clientName.isNotBlank() && selectedLines.isNotEmpty(),
-            modifier = Modifier.fillMaxWidth().height(48.dp)
-        ) {
-            Text(tr(lang, "Save Estimate", "Guardar Cotización"), fontWeight = FontWeight.Bold)
+        if (updatedSelection.isNotEmpty()) {
+            val (genEs, genEn) = buildSmartDescriptions(updatedSelection, "", "", notes)
+            descEs = genEs
+            descEn = genEn
+        } else {
+            descEs = ""
+            descEn = ""
         }
     }
 
     if (showCatalogSheet) {
-        val filteredServices = remember(catalogQuery, selectedCategory) {
-            ServiceCatalog.all.filter { item ->
-                val matchesCat = selectedCategory == "ALL" || item.category == selectedCategory
-                val matchesQuery = catalogQuery.isBlank() ||
-                    item.nameEn.contains(catalogQuery, ignoreCase = true) ||
-                    item.nameEs.contains(catalogQuery, ignoreCase = true)
-                matchesCat && matchesQuery
+        val filtered = remember(searchQuery) {
+            val q = searchQuery.trim().lowercase()
+            if (q.isEmpty()) ServiceCatalog.all
+            else ServiceCatalog.all.filter {
+                it.nameEs.lowercase().contains(q) ||
+                it.nameEn.lowercase().contains(q) ||
+                it.category.lowercase().contains(q)
             }
         }
+        val grouped = remember(filtered) { filtered.groupBy { it.category } }
 
-        AlertDialog(
-            onDismissRequest = { showCatalogSheet = false },
-            title = { Text(tr(lang, "Electrical Service Catalog", "Catálogo de Servicios Eléctricos")) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        value = catalogQuery,
-                        onValueChange = { catalogQuery = it },
-                        placeholder = { Text(tr(lang, "Search service...", "Buscar servicio...")) },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    Row(
-                        modifier = Modifier.horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        FilterChip(
-                            selected = selectedCategory == "ALL",
-                            onClick = { selectedCategory = "ALL" },
-                            label = { Text(tr(lang, "All", "Todos")) }
-                        )
-                        ServiceCatalog.categories.forEach { cat ->
-                            FilterChip(
-                                selected = selectedCategory == cat,
-                                onClick = { selectedCategory = cat },
-                                label = { Text(cat) }
-                            )
-                        }
-                    }
-                    LazyColumn(modifier = Modifier.heightIn(max = 320.dp)) {
-                        items(filteredServices) { svc ->
-                            ListItem(
-                                headlineContent = { Text(if (lang == "es") svc.nameEs else svc.nameEn) },
-                                supportingContent = {
-                                    Text("${svc.hours}h · ${tr(lang, "Mat", "Mat")}: ${money.format(svc.materials)}")
-                                },
-                                trailingContent = {
-                                    IconButton(onClick = {
-                                        val existingIdx = selectedLines.indexOfFirst { it.service.id == svc.id }
-                                        val updated = if (existingIdx >= 0) {
-                                            selectedLines.toMutableList().apply {
-                                                val cur = this[existingIdx]
-                                                this[existingIdx] = cur.copy(qty = cur.qty + 1.0)
-                                            }
-                                        } else {
-                                            selectedLines + SelectedServiceLine(service = svc)
-                                        }
-                                        selectedLines = updated
-                                        regenerateScope(updated)
-                                        Toast.makeText(context, tr(lang, "Added", "Agregado"), Toast.LENGTH_SHORT).show()
-                                    }) {
-                                        Icon(Icons.Default.AddCircle, contentDescription = "Add", tint = MaterialTheme.colorScheme.primary)
-                                    }
-                                }
-                            )
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { showCatalogSheet = false }) {
-                    Text(tr(lang, "Done", "Listo"))
-                }
-            }
-        )
-    }
-
-    if (showClientPicker) {
-        AlertDialog(
-            onDismissRequest = { showClientPicker = false },
-            title = { Text(tr(lang, "Select Saved Customer", "Seleccionar Cliente Guardado")) },
-            text = {
-                if (clients.isEmpty()) {
-                    Text(tr(lang, "No saved clients yet.", "Aún no hay clientes guardados."))
-                } else {
-                    LazyColumn(modifier = Modifier.heightIn(max = 280.dp)) {
-                        items(clients) { c ->
-                            ListItem(
-                                headlineContent = { Text(c.name) },
-                                supportingContent = { Text("${c.phone} · ${c.address}") },
-                                modifier = Modifier.clickable {
-                                    clientName = c.name
-                                    clientPhone = c.phone
-                                    clientEmail = c.email
-                                    clientAddress = formatAddressSuggestion(c.address)
-                                    showClientPicker = false
-                                }
-                            )
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { showClientPicker = false }) {
-                    Text(tr(lang, "Close", "Cerrar"))
-                }
-            }
-        )
-    }
-}
-
-@Composable
-private fun QuotesHistoryScreen(
-    db: AppDatabase,
-    quotes: List<QuoteEntity>,
-    settings: AppSettingsEntity,
-    lang: String,
-    invoicesOnly: Boolean
-) {
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    val money = remember { NumberFormat.getCurrencyInstance(Locale.US) }
-    var searchQuery by remember { mutableStateOf("") }
-    var statusFilter by remember { mutableStateOf("ALL") }
-    var previewQuote by remember { mutableStateOf<QuoteEntity?>(null) }
-    var signingQuote by remember { mutableStateOf<QuoteEntity?>(null) }
-
-    val filtered = remember(quotes, searchQuery, statusFilter, invoicesOnly) {
-        quotes.filter { q ->
-            val matchesFilter = if (invoicesOnly) true else when (statusFilter) {
-                "PENDING" -> q.status == "Pendiente"
-                "APPROVED" -> q.status == "Aprobada"
-                "INVOICED" -> q.status == "Facturada"
-                else -> true
-            }
-            val matchesQuery = searchQuery.isBlank() ||
-                q.clientName.contains(searchQuery, ignoreCase = true) ||
-                q.clientPhone.contains(searchQuery, ignoreCase = true) ||
-                q.clientAddress.contains(searchQuery, ignoreCase = true) ||
-                q.serviceName.contains(searchQuery, ignoreCase = true)
-            matchesFilter && matchesQuery
-        }
-    }
-
-    LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        item {
-            Text(
-                text = if (invoicesOnly) {
-                    tr(lang, "Invoices (${filtered.size})", "Facturas (${filtered.size})")
-                } else {
-                    tr(lang, "Quotes & Estimates (${filtered.size})", "Historial de Cotizaciones (${filtered.size})")
-                },
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.Bold
-            )
-        }
-
-        item {
-            OutlinedTextField(
-                value = searchQuery,
-                onValueChange = { searchQuery = it },
-                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
-                placeholder = { Text(tr(lang, "Search client, phone, address, service...", "Buscar cliente, teléfono, dirección, servicio...")) },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth()
-            )
-        }
-
-        if (invoicesOnly) {
-            item {
-                Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(14.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(tr(lang, "Total Billed / Invoiced", "Total Facturado"), fontWeight = FontWeight.Bold)
-                        Text(
-                            text = money.format(filtered.sumOf { it.total }),
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                    }
-                }
-            }
-        } else {
-            item {
-                Row(
-                    modifier = Modifier.horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    listOf(
-                        "ALL" to tr(lang, "All", "Todas"),
-                        "PENDING" to tr(lang, "Pending", "Pendientes"),
-                        "APPROVED" to tr(lang, "Approved", "Aprobadas"),
-                        "INVOICED" to tr(lang, "Invoiced", "Facturadas")
-                    ).forEach { (key, label) ->
-                        FilterChip(
-                            selected = statusFilter == key,
-                            onClick = { statusFilter = key },
-                            label = { Text(label) }
-                        )
-                    }
-                }
-            }
-        }
-
-        items(filtered) { quote ->
-            val dateFmt = remember { SimpleDateFormat("MM/dd/yyyy", Locale.US) }
-            val isSigned = quote.signatureData.isNotBlank()
-            val isLocked = quote.status == "Facturada"
-
-            Card(
-                modifier = Modifier.clickable { previewQuote = quote }
+        ModalBottomSheet(onDismissRequest = { showCatalogSheet = false }) {
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp)
+                    .padding(bottom = 24.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(quote.clientName, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                            if (quote.clientPhone.isNotBlank()) {
-                                Text(quote.clientPhone, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        tr(lang, "Service Catalog (${selectedQuantities.size})", "Catálogo de servicios (${selectedQuantities.size})"),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                    TextButton(onClick = { showCatalogSheet = false }) { Text(tr(lang, "Done", "Listo")) }
+                }
+                OutlinedTextField(
+                    value = searchQuery,
+                    onValueChange = { searchQuery = it },
+                    label = { Text(tr(lang, "Search by name or category...", "Buscar por nombre o categoría...")) },
+                    leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+                    trailingIcon = {
+                        if (searchQuery.isNotEmpty()) {
+                            IconButton(onClick = { searchQuery = "" }) {
+                                Icon(Icons.Filled.Clear, contentDescription = "Clear")
                             }
                         }
-                        Text(dateFmt.format(Date(quote.createdAt)), style = MaterialTheme.typography.labelMedium)
-                    }
-
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        AssistChip(
-                            onClick = { previewQuote = quote },
-                            label = {
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true
+                )
+                LazyColumn(Modifier.heightIn(max = 420.dp)) {
+                    grouped.forEach { (category, itemsInCat) ->
+                        item(key = "cat_$category") {
+                            Surface(
+                                color = MaterialTheme.colorScheme.secondaryContainer,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(top = 8.dp, bottom = 4.dp),
+                                shape = MaterialTheme.shapes.small
+                            ) {
                                 Text(
-                                    when {
-                                        isLocked -> tr(lang, "Invoiced · Locked", "Facturada · Bloqueada")
-                                        quote.status == "Aprobada" -> tr(lang, "Approved", "Aprobada")
-                                        else -> tr(lang, "Pending", "Pendiente")
-                                    }
+                                    text = category,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
                                 )
                             }
-                        )
-                        if (isSigned) {
-                            AssistChip(
-                                onClick = { previewQuote = quote },
-                                leadingIcon = {
-                                    Icon(
-                                        Icons.Default.Verified,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.secondary,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                },
-                                label = {
-                                    val signedDate = if (quote.signedAt > 0L) " · ${dateFmt.format(Date(quote.signedAt))}" else ""
+                        }
+                        items(itemsInCat, key = { it.id }) { service ->
+                            val currentCount = selectedQuantities[service.id] ?: 0
+                            val isChecked = currentCount > 0
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        updateServiceQuantityAndRefreshAi(service.id, if (isChecked) 0 else 1)
+                                    }
+                                    .padding(vertical = 6.dp, horizontal = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Checkbox(
+                                    checked = isChecked,
+                                    onCheckedChange = { checked ->
+                                        updateServiceQuantityAndRefreshAi(service.id, if (checked) 1 else 0)
+                                    }
+                                )
+                                Column(Modifier.weight(1f)) {
                                     Text(
-                                        text = "${tr(lang, "Signed", "Firmada")}$signedDate",
-                                        color = MaterialTheme.colorScheme.secondary,
-                                        fontWeight = FontWeight.Bold
+                                        if (lang == "es") service.nameEs else service.nameEn,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.Medium
+                                    )
+                                    Text(
+                                        "${if (lang == "es") service.nameEn else service.nameEs} · ${service.hours}h · Mat: ${money.format(service.materials)}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
-                            )
-                        }
-                    }
-
-                    Text(quote.serviceName, style = MaterialTheme.typography.bodyMedium)
-
-                    if (quote.extraMaterials > 0.0) {
-                        Text(
-                            text = "${tr(lang, "Extra Materials Included", "Material Extra Incluido")}: ${money.format(quote.extraMaterials)}",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = money.format(quote.total),
-                            style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            OutlinedButton(
-                                onClick = { previewQuote = quote },
-                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
-                            ) {
-                                Icon(Icons.Default.Visibility, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text(tr(lang, "Preview", "Vista previa"))
-                            }
-                            OutlinedButton(
-                                onClick = { signingQuote = quote },
-                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
-                            ) {
-                                Icon(Icons.Default.Draw, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text(if (isSigned) tr(lang, "Signed", "Firmada") else tr(lang, "Sign", "Firmar"))
-                            }
-                        }
-                    }
-
-                    if (!isLocked) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            if (quote.status == "Pendiente") {
-                                FilledTonalButton(
-                                    onClick = { scope.launch { db.quoteDao().update(quote.copy(status = "Aprobada")) } },
-                                    modifier = Modifier.weight(1f)
-                                ) { Text(tr(lang, "Approve", "Aprobar")) }
-                            }
-                            Button(
-                                onClick = { scope.launch { db.quoteDao().update(quote.copy(status = "Facturada")) } },
-                                modifier = Modifier.weight(1f)
-                            ) { Text(tr(lang, "Convert to Invoice", "Convertir a Factura")) }
-                        }
-                    }
-
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(
-                            onClick = {
-                                val body = "${settings.businessName}: ${tr(lang, "Estimate", "Cotización")} #${quote.id.toString().padStart(4, '0')} - ${money.format(quote.total)}"
-                                val smsIntent = Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:${quote.clientPhone}")).apply {
-                                    putExtra("sms_body", body)
-                                }
-                                context.startActivity(smsIntent)
-                            },
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Icon(Icons.Default.Sms, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text("SMS")
-                        }
-
-                        OutlinedButton(
-                            onClick = {
-                                val emailIntent = Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:${quote.clientEmail}")).apply {
-                                    putExtra(Intent.EXTRA_SUBJECT, "${settings.businessName} - #${quote.id.toString().padStart(4, '0')}")
-                                    putExtra(Intent.EXTRA_TEXT, "${quote.serviceName}\nTotal: ${money.format(quote.total)}")
-                                }
-                                context.startActivity(emailIntent)
-                            },
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Icon(Icons.Default.Email, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text("Email")
-                        }
-
-                        Button(
-                            onClick = {
-                                val pdf = QuotePdf.create(
-                                    context = context,
-                                    quote = quote,
-                                    companyLicense = settings.electricalLicense,
-                                    companyPhone = settings.companyPhone,
-                                    brandName = settings.businessName,
-                                    languageCode = lang
-                                )
-                                pdf.uri?.let { uri ->
-                                    val share = Intent(Intent.ACTION_SEND).apply {
-                                        type = "application/pdf"
-                                        putExtra(Intent.EXTRA_STREAM, uri)
-                                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                if (isChecked) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(2.dp)
+                                    ) {
+                                        FilledTonalIconButton(
+                                            onClick = { updateServiceQuantityAndRefreshAi(service.id, currentCount - 1) },
+                                            modifier = Modifier.size(30.dp)
+                                        ) {
+                                            Icon(Icons.Filled.Remove, contentDescription = "Less", modifier = Modifier.size(16.dp))
+                                        }
+                                        Text(
+                                            text = "$currentCount",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            modifier = Modifier.width(24.dp),
+                                            textAlign = TextAlign.Center
+                                        )
+                                        FilledTonalIconButton(
+                                            onClick = { updateServiceQuantityAndRefreshAi(service.id, currentCount + 1) },
+                                            modifier = Modifier.size(30.dp)
+                                        ) {
+                                            Icon(Icons.Filled.Add, contentDescription = "More", modifier = Modifier.size(16.dp))
+                                        }
                                     }
-                                    context.startActivity(Intent.createChooser(share, pdf.fileName))
                                 }
-                            },
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Icon(Icons.Default.PictureAsPdf, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text("PDF")
+                            }
                         }
                     }
                 }
@@ -1906,187 +3412,911 @@ private fun QuotesHistoryScreen(
         }
     }
 
-    previewQuote?.let { q ->
-        QuotePreviewDialog(
-            quote = q,
-            lang = lang,
-            onDismiss = { previewQuote = null },
-            onApprove = {
-                scope.launch {
-                    db.quoteDao().update(q.copy(status = "Aprobada"))
-                    previewQuote = null
-                }
-            },
-            onInvoice = {
-                scope.launch {
-                    db.quoteDao().update(q.copy(status = "Facturada"))
-                    previewQuote = null
-                }
-            }
-        )
-    }
-
-    signingQuote?.let { q ->
-        SignatureCaptureDialog(
-            quote = q,
-            lang = lang,
-            onDismiss = { signingQuote = null },
-            onSaveSignature = { sigData ->
-                scope.launch {
-                    db.quoteDao().update(
-                        q.copy(
-                            signatureData = sigData,
-                            signedAt = System.currentTimeMillis(),
-                            status = if (q.status == "Pendiente") "Aprobada" else q.status
-                        )
-                    )
-                    signingQuote = null
-                }
-            }
-        )
-    }
-}
-
-@Composable
-private fun QuotePreviewDialog(
-    quote: QuoteEntity,
-    lang: String,
-    onDismiss: () -> Unit,
-    onApprove: () -> Unit,
-    onInvoice: () -> Unit
-) {
-    val money = remember { NumberFormat.getCurrencyInstance(Locale.US) }
-    val dateFmt = remember { SimpleDateFormat("MM/dd/yyyy", Locale.US) }
-    val isSigned = quote.signatureData.isNotBlank()
-    val scopeText = if (lang == "es") {
-        quote.descriptionEs.ifBlank { quote.descriptionEn }
-    } else {
-        quote.descriptionEn.ifBlank { quote.descriptionEs }
-    }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = {
+    val leftColumn: @Composable () -> Unit = {
+        Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "${if (quote.status == "Facturada") tr(lang, "Invoice", "Factura") else tr(lang, "Estimate", "Cotización")} #${quote.id.toString().padStart(4, '0')}",
-                    fontWeight = FontWeight.Bold
+                    if (editingQuote != null) {
+                        tr(lang, "Edit Estimate #${editingQuote.id}", "Editar Cotización #${editingQuote.id}")
+                    } else {
+                        tr(lang, "New Estimate", "Nueva cotización")
+                    },
+                    style = MaterialTheme.typography.titleLarge
                 )
-                if (isSigned) {
-                    AssistChip(
-                        onClick = {},
-                        label = { Text(tr(lang, "Signed", "Firmada"), color = MaterialTheme.colorScheme.secondary) }
-                    )
+                if (editingQuote != null) {
+                    TextButton(onClick = onCancelEdit) {
+                        Icon(Icons.Filled.Close, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text(tr(lang, "Cancel Edit", "Cancelar edición"))
+                    }
                 }
             }
-        },
-        text = {
-            Column(
-                modifier = Modifier.verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Text("${tr(lang, "Customer", "Cliente")}: ${quote.clientName}", fontWeight = FontWeight.Bold)
-                if (quote.clientPhone.isNotBlank()) Text("${tr(lang, "Phone", "Teléfono")}: ${quote.clientPhone}")
-                if (quote.clientAddress.isNotBlank()) Text("${tr(lang, "Address", "Dirección")}: ${formatAddressSuggestion(quote.clientAddress)}")
-                Text("${tr(lang, "Date", "Fecha")}: ${dateFmt.format(Date(quote.createdAt))}")
-                HorizontalDivider()
-                Text(tr(lang, "Included Services:", "Servicios Incluidos:"), fontWeight = FontWeight.Bold)
-                Text(quote.serviceName)
-                if (quote.extraMaterials > 0.0) {
-                    Text(
-                        text = "${tr(lang, "Extra Materials", "Materiales Extra")}: ${money.format(quote.extraMaterials)}",
-                        color = MaterialTheme.colorScheme.primary,
-                        fontWeight = FontWeight.Medium
-                    )
+            Box {
+                OutlinedButton(onClick = { clientExpanded = true }, modifier = Modifier.fillMaxWidth()) {
+                    Text(if (client.isBlank()) tr(lang, "Link Saved Customer", "Vincular cliente guardado") else "${tr(lang, "Client", "Cliente")}: $client")
                 }
-                if (scopeText.isNotBlank()) {
-                    HorizontalDivider()
-                    Text(scopeText, style = MaterialTheme.typography.bodySmall)
+                DropdownMenu(expanded = clientExpanded, onDismissRequest = { clientExpanded = false }) {
+                    clients.forEach { c ->
+                        DropdownMenuItem(
+                            text = {
+                                Column {
+                                    Text(c.name, fontWeight = FontWeight.SemiBold)
+                                    val sub = listOf(c.phone, c.address).filter { it.isNotBlank() }.joinToString(" · ")
+                                    if (sub.isNotBlank()) Text(sub, style = MaterialTheme.typography.bodySmall)
+                                }
+                            },
+                            onClick = {
+                                client = c.name
+                                clientPhone = c.phone.filter { it.isDigit() }.take(10)
+                                clientEmail = c.email
+                                clientAddress = c.address
+                                clientExpanded = false
+                            }
+                        )
+                    }
                 }
-                if (quote.observations.isNotBlank()) {
-                    Text("${tr(lang, "Notes", "Notas")}: ${quote.observations}", style = MaterialTheme.typography.bodySmall)
+            }
+            OutlinedTextField(client, { client = it }, label = { Text(tr(lang, "Customer Name", "Nombre del cliente")) }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = clientPhone,
+                    onValueChange = { clientPhone = it.filter { c -> c.isDigit() }.take(10) },
+                    label = { Text(tr(lang, "Phone (XXX) XXX-XXXX", "Teléfono (XXX) XXX-XXXX")) },
+                    visualTransformation = UsPhoneVisualTransformation(),
+                    modifier = Modifier.weight(1f),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                    singleLine = true
+                )
+                OutlinedTextField(clientEmail, { clientEmail = it }, label = { Text("Email") }, modifier = Modifier.weight(1f), singleLine = true)
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                OutlinedTextField(
+                    value = clientAddress,
+                    onValueChange = { clientAddress = it },
+                    label = { Text(tr(lang, "Job Address", "Dirección del trabajo")) },
+                    modifier = Modifier.weight(1f),
+                    singleLine = true
+                )
+                FilledTonalIconButton(
+                    onClick = { openInGoogleMaps(context, clientAddress) },
+                    modifier = Modifier.size(52.dp)
+                ) {
+                    Icon(Icons.Filled.LocationOn, contentDescription = "Maps")
                 }
-                HorizontalDivider()
+            }
+
+            OutlinedButton(onClick = { showCatalogSheet = true }, modifier = Modifier.fillMaxWidth()) {
+                Icon(Icons.Filled.Search, contentDescription = null)
+                Spacer(Modifier.width(8.dp))
+                val totalUnits = selectedWithQty.sumOf { it.second }
                 Text(
-                    text = "TOTAL: ${money.format(quote.total)}",
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.primary
+                    if (selectedWithQty.isEmpty()) tr(lang, "Browse & Add Services (${ServiceCatalog.all.size})", "Buscar y agregar servicios (${ServiceCatalog.all.size})")
+                    else tr(lang, "${selectedWithQty.size} service(s) · $totalUnits unit(s)", "${selectedWithQty.size} servicio(s) · $totalUnits unidad(es)")
                 )
             }
-        },
-        confirmButton = {
-            if (quote.status == "Pendiente") {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilledTonalButton(onClick = onApprove) {
-                        Text(tr(lang, "Approve", "Aprobar"))
+
+            if (selectedWithQty.isNotEmpty()) {
+                Card(Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            tr(lang, "Included Services, Quantities & Hours", "Servicios incluidos, cantidades y horas"),
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold
+                        )
+                        selectedWithQty.forEach { (service, itemQty) ->
+                            val unitHrs = selectedHours[service.id] ?: service.hours
+                            val hrsText = hourTextInputs[service.id] ?: unitHrs.toString()
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f), RoundedCornerShape(8.dp))
+                                    .padding(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Row(
+                                    Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(Modifier.weight(1f).padding(end = 6.dp)) {
+                                        Text(
+                                            text = if (lang == "es") service.nameEs else service.nameEn,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                        Text(
+                                            text = "Total: ${"%.2f".format(Locale.US, unitHrs * itemQty)}h · Mat: ${money.format(service.materials * itemQty)}",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.secondary
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = { updateServiceQuantityAndRefreshAi(service.id, 0) },
+                                        modifier = Modifier.size(30.dp)
+                                    ) {
+                                        Icon(Icons.Filled.Close, contentDescription = "Remove", modifier = Modifier.size(16.dp))
+                                    }
+                                }
+                                Row(
+                                    Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Text(tr(lang, "Qty:", "Cant:"), style = MaterialTheme.typography.labelSmall)
+                                        FilledTonalIconButton(
+                                            onClick = { updateServiceQuantityAndRefreshAi(service.id, itemQty - 1) },
+                                            modifier = Modifier.size(30.dp)
+                                        ) {
+                                            Icon(Icons.Filled.Remove, contentDescription = "Decrease", modifier = Modifier.size(15.dp))
+                                        }
+                                        OutlinedTextField(
+                                            value = itemQty.toString(),
+                                            onValueChange = { raw ->
+                                                val parsed = raw.filter { it.isDigit() }.take(2).toIntOrNull()
+                                                if (parsed != null && parsed > 0) {
+                                                    updateServiceQuantityAndRefreshAi(service.id, parsed)
+                                                }
+                                            },
+                                            modifier = Modifier.width(50.dp),
+                                            textStyle = MaterialTheme.typography.bodySmall.copy(
+                                                fontWeight = FontWeight.Bold,
+                                                textAlign = TextAlign.Center
+                                            ),
+                                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                            singleLine = true
+                                        )
+                                        FilledTonalIconButton(
+                                            onClick = { updateServiceQuantityAndRefreshAi(service.id, itemQty + 1) },
+                                            modifier = Modifier.size(30.dp)
+                                        ) {
+                                            Icon(Icons.Filled.Add, contentDescription = "Increase", modifier = Modifier.size(15.dp))
+                                        }
+                                    }
+
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Text(tr(lang, "Hrs/unit:", "Hrs/ud:"), style = MaterialTheme.typography.labelSmall)
+                                        OutlinedTextField(
+                                            value = hrsText,
+                                            onValueChange = { raw ->
+                                                val filtered = raw.filter { it.isDigit() || it == '.' }.take(5)
+                                                hourTextInputs[service.id] = filtered
+                                                val parsedHrs = filtered.toDoubleOrNull()
+                                                if (parsedHrs != null && parsedHrs >= 0.0) {
+                                                    selectedHours[service.id] = parsedHrs
+                                                    servicesModifiedDuringEdit = true
+                                                }
+                                            },
+                                            modifier = Modifier.width(66.dp),
+                                            textStyle = MaterialTheme.typography.bodySmall.copy(
+                                                fontWeight = FontWeight.Bold,
+                                                textAlign = TextAlign.Center
+                                            ),
+                                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                            singleLine = true
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
-                    Button(onClick = onInvoice) {
-                        Text(tr(lang, "Invoice", "Facturar"))
-                    }
-                }
-            } else {
-                TextButton(onClick = onDismiss) {
-                    Text(tr(lang, "Close", "Cerrar"))
                 }
             }
-        },
-        dismissButton = {
-            if (quote.status == "Pendiente") {
-                TextButton(onClick = onDismiss) {
-                    Text(tr(lang, "Close", "Cerrar"))
+
+            Card(
+                Modifier.fillMaxWidth(),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
+            ) {
+                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(tr(lang, "Materials & Parts Assistant", "Asistente de Materiales y Piezas"), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        OutlinedTextField(
+                            value = materialSearchQuery,
+                            onValueChange = { materialSearchQuery = it },
+                            label = { Text(tr(lang, "Check Home Depot Price", "Buscar precio en Home Depot")) },
+                            placeholder = { Text("breaker 20A GFCI / mini split disconnect") },
+                            modifier = Modifier.weight(1f),
+                            singleLine = true
+                        )
+                        FilledTonalButton(
+                            onClick = {
+                                val q = materialSearchQuery.ifBlank {
+                                    selectedWithQty.firstOrNull()?.first?.let { "${it.nameEn} ${it.nameEs}" } ?: ""
+                                }
+                                searchHomeDepotMaterial(context, q)
+                            },
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 14.dp)
+                        ) {
+                            Icon(Icons.Filled.Storefront, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text(tr(lang, "Price", "Precio"))
+                        }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(
+                            onClick = {
+                                launchWithCameraPermission {
+                                    try {
+                                        val (uri, file) = createTempCameraUri(context)
+                                        pendingLensFile = file
+                                        lensCameraLauncher.launch(uri)
+                                    } catch (e: Exception) {
+                                        Toast.makeText(context, "Error: ${e.message}", Toast.LENGTH_LONG).show()
+                                    }
+                                }
+                            },
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(Icons.Filled.CenterFocusStrong, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text(tr(lang, "Lens Camera", "Lens Cámara"), maxLines = 1)
+                        }
+                        OutlinedButton(
+                            onClick = { lensGalleryLauncher.launch("image/*") },
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(Icons.Filled.ImageSearch, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text(tr(lang, "Lens Gallery", "Lens Galería"), maxLines = 1)
+                        }
+                    }
                 }
             }
         }
-    )
+    }
+
+    val rightColumn: @Composable () -> Unit = {
+        Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    tr(lang, "Scope of Work Description", "Descripción General del Trabajo"),
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold
+                )
+                FilledTonalButton(
+                    onClick = {
+                        val (genEs, genEn) = buildSmartDescriptions(selectedWithQty, descEs, descEn, notes)
+                        descEs = genEs
+                        descEn = genEn
+                        Toast.makeText(context, tr(lang, "Detailed scope generated", "Descripción detallada generada"), Toast.LENGTH_SHORT).show()
+                    },
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                ) {
+                    Icon(Icons.Filled.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text(tr(lang, "AI Scope Writer", "Asistente IA"))
+                }
+            }
+
+            OutlinedTextField(
+                value = if (lang == "es") descEs else descEn,
+                onValueChange = { newText ->
+                    if (lang == "es") descEs = newText else descEn = newText
+                },
+                label = {
+                    Text(tr(lang, "Work Description (English)", "Descripción del trabajo (Español)"))
+                },
+                trailingIcon = {
+                    IconButton(onClick = {
+                        val (genEs, genEn) = buildSmartDescriptions(selectedWithQty, descEs, descEn, notes)
+                        descEs = genEs
+                        descEn = genEn
+                    }) {
+                        Icon(Icons.Filled.AutoAwesome, contentDescription = "AI Improve", tint = MaterialTheme.colorScheme.primary)
+                    }
+                },
+                modifier = Modifier.fillMaxWidth(),
+                minLines = 4
+            )
+
+            OutlinedTextField(notes, { notes = it }, label = { Text(tr(lang, "Job Notes / Observations", "Observaciones")) }, modifier = Modifier.fillMaxWidth(), minLines = 2)
+
+            Card(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Text(tr(lang, "Job Photos (${attachedPhotos.size}/6)", "Fotos del trabajo (${attachedPhotos.size}/6)"), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            OutlinedButton(
+                                onClick = {
+                                    if (attachedPhotos.size < 6) {
+                                        launchWithCameraPermission {
+                                            try {
+                                                val (uri, file) = createTempCameraUri(context)
+                                                pendingCameraFile = file
+                                                cameraLauncher.launch(uri)
+                                            } catch (e: Exception) {
+                                                Toast.makeText(context, "Error: ${e.message}", Toast.LENGTH_LONG).show()
+                                            }
+                                        }
+                                    }
+                                },
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+                            ) {
+                                Icon(Icons.Filled.PhotoCamera, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text(tr(lang, "Camera", "Cámara"))
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    if (attachedPhotos.size < 6) galleryPicker.launch("image/*")
+                                },
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+                            ) {
+                                Icon(Icons.Filled.PhotoLibrary, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text(tr(lang, "Gallery", "Galería"))
+                            }
+                        }
+                    }
+                    if (attachedPhotos.isNotEmpty()) {
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            attachedPhotos.forEach { path ->
+                                val bmp = remember(path) { BitmapFactory.decodeFile(path)?.asImageBitmap() }
+                                Box(Modifier.size(72.dp)) {
+                                    if (bmp != null) {
+                                        Image(
+                                            bitmap = bmp,
+                                            contentDescription = "Photo",
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(8.dp))
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = { attachedPhotos.remove(path) },
+                                        modifier = Modifier
+                                            .align(Alignment.TopEnd)
+                                            .size(22.dp)
+                                            .background(Color.Black.copy(alpha = 0.65f), RoundedCornerShape(11.dp))
+                                    ) {
+                                        Icon(Icons.Filled.Close, contentDescription = "Remove", tint = Color.White, modifier = Modifier.size(14.dp))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = qty,
+                    onValueChange = {
+                        qty = it
+                        servicesModifiedDuringEdit = true
+                    },
+                    label = { Text(tr(lang, "Global Multiplier", "Multiplicador global")) },
+                    modifier = Modifier.weight(1f),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    singleLine = true
+                )
+                OutlinedTextField(
+                    value = extraMaterials,
+                    onValueChange = {
+                        extraMaterials = it
+                        servicesModifiedDuringEdit = true
+                    },
+                    label = { Text(tr(lang, "Extra Materials $", "Material extra $")) },
+                    modifier = Modifier.weight(1f),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    singleLine = true
+                )
+            }
+
+            if (editingQuote != null) {
+                OutlinedTextField(
+                    value = customTotalOverride,
+                    onValueChange = {
+                        customTotalOverride = it.filter { c -> c.isDigit() || c == '.' }
+                        servicesModifiedDuringEdit = false
+                    },
+                    label = { Text(tr(lang, "Final Price Override ($)", "Precio final editable ($)")) },
+                    trailingIcon = {
+                        TextButton(onClick = {
+                            servicesModifiedDuringEdit = true
+                            customTotalOverride = "%.2f".format(Locale.US, calculatedTotal)
+                        }) {
+                            Text(tr(lang, "Recalc", "Recalcular"))
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    singleLine = true
+                )
+            }
+
+            Card(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(tr(lang, "Estimate Summary", "Resumen de cotización"), style = MaterialTheme.typography.titleMedium)
+                    Text("${tr(lang, "Estimated Hours", "Horas estimadas")}: ${"%.2f".format(Locale.US, laborHours * globalMultiplier)}")
+                    Text("${tr(lang, "Base + Extra Materials", "Materiales base + adicionales")}: ${money.format(materials * globalMultiplier)}")
+                    Text("TOTAL", style = MaterialTheme.typography.labelLarge)
+                    Text(money.format(total), style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+                    Text(
+                        tr(lang, "Internal calculation: labor costs & margin are hidden from client PDF.", "Cálculo interno: no se incluyen costos ni margen en el PDF del cliente."),
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
+            }
+
+            val canSave = client.isNotBlank() &&
+                (selectedWithQty.isNotEmpty() || editingQuote != null) &&
+                globalMultiplier > 0
+
+            Button(
+                onClick = {
+                    if (canSave) {
+                        val names = if (selectedWithQty.isNotEmpty()) {
+                            selectedWithQty.joinToString(" / ") { (svc, count) ->
+                                val prefix = if (count > 1) "(x$count) " else ""
+                                "$prefix${svc.nameEn} | $prefix${svc.nameEs}"
+                            }
+                        } else {
+                            editingQuote?.serviceName.orEmpty()
+                        }
+                        val (autoEs, autoEn) = buildSmartDescriptions(selectedWithQty, descEs, descEn, notes)
+                        val finalEs = descEs.ifBlank { autoEs.ifBlank { serviceNamesEs } }
+                        val finalEn = descEn.ifBlank { autoEn.ifBlank { serviceNamesEn } }
+
+                        val quoteToSave = if (editingQuote != null) {
+                            editingQuote.copy(
+                                clientName = client.trim(),
+                                clientPhone = formatUsPhoneInput(clientPhone),
+                                clientEmail = clientEmail.trim(),
+                                clientAddress = clientAddress.trim(),
+                                serviceName = names,
+                                descriptionEs = finalEs,
+                                descriptionEn = finalEn,
+                                observations = notes.trim(),
+                                quantity = globalMultiplier,
+                                total = total,
+                                photoUris = attachedPhotos.joinToString("|")
+                            )
+                        } else {
+                            QuoteEntity(
+                                clientName = client.trim(),
+                                clientPhone = formatUsPhoneInput(clientPhone),
+                                clientEmail = clientEmail.trim(),
+                                clientAddress = clientAddress.trim(),
+                                serviceName = names,
+                                descriptionEs = finalEs,
+                                descriptionEn = finalEn,
+                                observations = notes.trim(),
+                                quantity = globalMultiplier,
+                                total = total,
+                                status = "Pendiente",
+                                photoUris = attachedPhotos.joinToString("|")
+                            )
+                        }
+                        onSave(quoteToSave)
+                    }
+                },
+                enabled = canSave,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    if (editingQuote != null) tr(lang, "Update Estimate", "Actualizar cotización")
+                    else tr(lang, "Save Estimate", "Guardar cotización")
+                )
+            }
+        }
+    }
+
+    if (isTablet) {
+        Row(
+            Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            Box(Modifier.weight(1f)) { leftColumn() }
+            VerticalDivider()
+            Box(Modifier.weight(1f)) { rightColumn() }
+        }
+    } else {
+        Column(
+            Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(9.dp)
+        ) {
+            leftColumn()
+            rightColumn()
+        }
+    }
 }
 
 @Composable
-private fun SignatureCaptureDialog(
-    quote: QuoteEntity,
+fun HistoryScreen(
     lang: String,
+    quotes: List<QuoteEntity>,
+    invoicesOnly: Boolean = false,
+    allQuotesForConversion: List<QuoteEntity> = emptyList(),
+    onEditQuote: (QuoteEntity) -> Unit = {},
+    onUpdateQuote: (QuoteEntity) -> Unit,
+    onExportPdf: (QuoteEntity, String) -> Unit
+) {
+    val context = LocalContext.current
+    val money = NumberFormat.getCurrencyInstance(Locale.US)
+    val dateFmt = remember { SimpleDateFormat("MM/dd/yyyy", Locale.US) }
+    var signingQuote by remember { mutableStateOf<QuoteEntity?>(null) }
+    var convertExpanded by remember { mutableStateOf(false) }
+    var searchQuery by remember { mutableStateOf("") }
+    var statusFilter by remember { mutableStateOf("ALL") }
+
+    val displayedQuotes = remember(quotes, searchQuery, statusFilter, dateFmt, money) {
+        val qLower = searchQuery.trim().lowercase()
+        quotes.filter { item ->
+            val matchesStatus = if (invoicesOnly || statusFilter == "ALL") true else item.status == statusFilter
+            val matchesSearch = if (qLower.isEmpty()) true else {
+                val dateStr = dateFmt.format(Date(item.createdAt)).lowercase()
+                val amountStr = money.format(item.total).lowercase()
+                val rawAmount = "%.2f".format(Locale.US, item.total)
+                val idStr = "#${item.id.toString().padStart(4, '0')}"
+                item.clientName.lowercase().contains(qLower) ||
+                    item.clientPhone.lowercase().contains(qLower) ||
+                    item.clientEmail.lowercase().contains(qLower) ||
+                    item.clientAddress.lowercase().contains(qLower) ||
+                    item.serviceName.lowercase().contains(qLower) ||
+                    item.observations.lowercase().contains(qLower) ||
+                    dateStr.contains(qLower) ||
+                    amountStr.contains(qLower) ||
+                    rawAmount.contains(qLower) ||
+                    idStr.contains(qLower)
+            }
+            matchesStatus && matchesSearch
+        }
+    }
+
+    if (signingQuote != null) {
+        SignatureDialog(
+            lang = lang,
+            quote = signingQuote!!,
+            onDismiss = { signingQuote = null },
+            onSaveSignature = { serialized ->
+                val updated = signingQuote!!.copy(
+                    signatureData = serialized,
+                    signedAt = System.currentTimeMillis(),
+                    status = if (signingQuote!!.status == "Pendiente") "Aprobada" else signingQuote!!.status
+                )
+                onUpdateQuote(updated)
+                signingQuote = null
+            }
+        )
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                if (invoicesOnly) tr(lang, "Invoices (${displayedQuotes.size})", "Facturas (${displayedQuotes.size})")
+                else tr(lang, "Quotes & Estimates (${displayedQuotes.size})", "Cotizaciones (${displayedQuotes.size})"),
+                style = MaterialTheme.typography.titleLarge
+            )
+            if (invoicesOnly && allQuotesForConversion.isNotEmpty()) {
+                Box {
+                    FilledTonalButton(
+                        onClick = { convertExpanded = true },
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                    ) {
+                        Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text(tr(lang, "From Estimate", "Facturar Cotización"), maxLines = 1)
+                    }
+                    DropdownMenu(expanded = convertExpanded, onDismissRequest = { convertExpanded = false }) {
+                        allQuotesForConversion.forEach { est ->
+                            DropdownMenuItem(
+                                text = { Text("${est.clientName} — ${money.format(est.total)}") },
+                                onClick = {
+                                    onUpdateQuote(est.copy(status = "Facturada"))
+                                    convertExpanded = false
+                                    Toast.makeText(context, tr(lang, "Converted to Invoice (Locked)", "Convertida a Factura (Bloqueada)"), Toast.LENGTH_SHORT).show()
+                                }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        OutlinedTextField(
+            value = searchQuery,
+            onValueChange = { searchQuery = it },
+            label = {
+                Text(
+                    tr(
+                        lang,
+                        "Search client, phone, address, service, date or $...",
+                        "Buscar cliente, teléfono, dirección, servicio, fecha o $..."
+                    )
+                )
+            },
+            leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+            trailingIcon = {
+                if (searchQuery.isNotEmpty()) {
+                    IconButton(onClick = { searchQuery = "" }) {
+                        Icon(Icons.Filled.Clear, contentDescription = "Clear")
+                    }
+                }
+            },
+            modifier = Modifier.fillMaxWidth(),
+            singleLine = true
+        )
+
+        if (!invoicesOnly) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                val filters = listOf(
+                    "ALL" to tr(lang, "All", "Todas"),
+                    "Pendiente" to tr(lang, "Pending", "Pendientes"),
+                    "Aprobada" to tr(lang, "Approved", "Aprobadas"),
+                    "Facturada" to tr(lang, "Invoiced", "Facturadas")
+                )
+                filters.forEach { (key, label) ->
+                    FilterChip(
+                        selected = statusFilter == key,
+                        onClick = { statusFilter = key },
+                        label = { Text(label) }
+                    )
+                }
+            }
+        }
+
+        if (invoicesOnly) {
+            val totalBilled = displayedQuotes.sumOf { it.total }
+            Card(
+                Modifier.fillMaxWidth(),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f))
+            ) {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(12.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(tr(lang, "Total Billed / Invoiced", "Total Facturado"), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                    Text(money.format(totalBilled), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+                }
+            }
+        }
+
+        if (displayedQuotes.isEmpty()) {
+            Text(
+                if (searchQuery.isNotBlank()) tr(lang, "No matching records found.", "No se encontraron resultados con esa búsqueda.")
+                else if (invoicesOnly) tr(lang, "No invoices yet. Convert an approved estimate or mark one as Invoiced.", "Todavía no hay facturas. Convierte una cotización existente arriba.")
+                else tr(lang, "No saved estimates yet.", "Todavía no hay registros guardados.")
+            )
+        } else {
+            LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                items(displayedQuotes, key = { it.id }) { q ->
+                    val photoCount = q.photoUris.split("|").count { it.isNotBlank() }
+                    val isLockedInvoice = q.status == "Facturada"
+
+                    Card(
+                        Modifier.fillMaxWidth(),
+                        colors = if (isLockedInvoice) {
+                            CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
+                        } else {
+                            CardDefaults.cardColors()
+                        }
+                    ) {
+                        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(q.clientName, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                                    val contact = listOf(q.clientPhone, q.clientEmail).filter { it.isNotBlank() }.joinToString(" · ")
+                                    if (contact.isNotBlank()) {
+                                        Text(contact, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                    if (q.clientAddress.isNotBlank()) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            modifier = Modifier.clickable { openInGoogleMaps(context, q.clientAddress) }
+                                        ) {
+                                            Icon(Icons.Filled.LocationOn, contentDescription = null, modifier = Modifier.size(14.dp), tint = MaterialTheme.colorScheme.primary)
+                                            Spacer(Modifier.width(3.dp))
+                                            Text(q.clientAddress, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                                        }
+                                    }
+                                }
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Column(horizontalAlignment = Alignment.End) {
+                                        Text(dateFmt.format(Date(q.createdAt)), style = MaterialTheme.typography.bodySmall)
+                                        if (photoCount > 0) {
+                                            Text("📷 $photoCount photo(s)", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.secondary)
+                                        }
+                                    }
+                                    if (!isLockedInvoice) {
+                                        IconButton(
+                                            onClick = { onEditQuote(q) },
+                                            modifier = Modifier.size(32.dp)
+                                        ) {
+                                            Icon(
+                                                Icons.Filled.Edit,
+                                                contentDescription = tr(lang, "Edit Quote", "Editar cotización"),
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            if (isLockedInvoice) {
+                                Surface(
+                                    color = Color(0xFF2D8A78).copy(alpha = 0.2f),
+                                    shape = RoundedCornerShape(6.dp)
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                    ) {
+                                        Icon(Icons.Filled.Lock, contentDescription = null, modifier = Modifier.size(14.dp), tint = MaterialTheme.colorScheme.secondary)
+                                        Spacer(Modifier.width(4.dp))
+                                        Text(
+                                            tr(lang, "Invoiced · Locked (Read-Only)", "Facturada · Bloqueada (Solo lectura)"),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.secondary
+                                        )
+                                    }
+                                }
+                            } else {
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    val statusItems = listOf(
+                                        "Pendiente" to tr(lang, "Pending", "Pendiente"),
+                                        "Aprobada" to tr(lang, "Approved", "Aprobada"),
+                                        "Facturada" to tr(lang, "Invoiced", "Facturada")
+                                    )
+                                    statusItems.forEach { (dbStatus, label) ->
+                                        FilterChip(
+                                            selected = q.status == dbStatus,
+                                            onClick = {
+                                                onUpdateQuote(q.copy(status = dbStatus))
+                                                if (dbStatus == "Facturada") {
+                                                    Toast.makeText(
+                                                        context,
+                                                        tr(lang, "Marked as Invoiced and locked", "Marcada como Facturada y bloqueada"),
+                                                        Toast.LENGTH_SHORT
+                                                    ).show()
+                                                }
+                                            },
+                                            label = { Text(label) }
+                                        )
+                                    }
+                                }
+                            }
+
+                            Text(q.serviceName, style = MaterialTheme.typography.bodyMedium)
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                Text(money.format(q.total), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+                                if (!isLockedInvoice || q.signatureData.isBlank()) {
+                                    OutlinedButton(onClick = { signingQuote = q }) {
+                                        Icon(Icons.Filled.Draw, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text(if (q.signatureData.isNotBlank()) tr(lang, "Signed ✓", "Firmada ✓") else tr(lang, "Sign", "Firmar"))
+                                    }
+                                } else {
+                                    Text(
+                                        tr(lang, "Signed ✓", "Firmada ✓"),
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.secondary
+                                    )
+                                }
+                            }
+
+                            if (q.observations.isNotBlank()) {
+                                Text(q.observations, style = MaterialTheme.typography.bodySmall)
+                            }
+
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                OutlinedButton(
+                                    onClick = { onExportPdf(q, "sms") },
+                                    modifier = Modifier.weight(1f),
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)
+                                ) {
+                                    Icon(Icons.Filled.Sms, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("SMS", maxLines = 1)
+                                }
+                                OutlinedButton(
+                                    onClick = { onExportPdf(q, "email") },
+                                    modifier = Modifier.weight(1f),
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)
+                                ) {
+                                    Icon(Icons.Filled.Email, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text(tr(lang, "Email", "Correo"), maxLines = 1)
+                                }
+                                Button(
+                                    onClick = { onExportPdf(q, "share") },
+                                    modifier = Modifier.weight(1.2f),
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)
+                                ) {
+                                    Icon(Icons.Filled.Share, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("PDF", maxLines = 1)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun SignatureDialog(
+    lang: String,
+    quote: QuoteEntity,
     onDismiss: () -> Unit,
     onSaveSignature: (String) -> Unit
 ) {
-    var strokes by remember { mutableStateOf<List<List<Offset>>>(emptyList()) }
+    val strokes = remember { mutableStateListOf<List<Offset>>() }
     var currentStroke by remember { mutableStateOf<List<Offset>>(emptyList()) }
-    var boxSize by remember { mutableStateOf(IntSize(1, 1)) }
-    val strokeColor = MaterialTheme.colorScheme.primary
+    var canvasSize by remember { mutableStateOf(IntSize(1, 1)) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(tr(lang, "Customer Signature", "Firma del Cliente")) },
+        title = { Text(tr(lang, "Customer Signature", "Firma del cliente")) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    text = tr(lang, "Sign inside the box below to approve #${quote.id.toString().padStart(4, '0')}:", "Firme dentro del recuadro para aprobar #${quote.id.toString().padStart(4, '0')}:"),
-                    style = MaterialTheme.typography.bodySmall
-                )
+                Text("${tr(lang, "Client", "Cliente")}: ${quote.clientName}", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                Text(tr(lang, "Sign with your finger inside the box:", "Firme con el dedo dentro del recuadro:"), style = MaterialTheme.typography.bodySmall)
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(170.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
-                        .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(10.dp))
-                        .onSizeChanged { boxSize = it }
+                        .background(Color.White, RoundedCornerShape(8.dp))
+                        .border(BorderStroke(1.5.dp, Color(0xFF145A72)), RoundedCornerShape(8.dp))
+                        .onSizeChanged { canvasSize = it }
                         .pointerInput(Unit) {
                             detectDragGestures(
                                 onDragStart = { offset -> currentStroke = listOf(offset) },
-                                onDrag = { change, _ -> currentStroke = currentStroke + change.position },
+                                onDrag = { change, _ ->
+                                    change.consume()
+                                    currentStroke = currentStroke + change.position
+                                },
                                 onDragEnd = {
-                                    if (currentStroke.size >= 2) strokes = strokes + listOf(currentStroke)
+                                    if (currentStroke.size > 1) strokes.add(currentStroke)
                                     currentStroke = emptyList()
                                 }
                             )
                         }
                 ) {
-                    Canvas(modifier = Modifier.fillMaxSize()) {
-                        (strokes + listOf(currentStroke)).forEach { pts ->
+                    Canvas(Modifier.fillMaxSize()) {
+                        val allStrokes = strokes + listOf(currentStroke)
+                        allStrokes.forEach { pts ->
                             if (pts.size >= 2) {
                                 val path = Path().apply {
                                     moveTo(pts[0].x, pts[0].y)
@@ -2094,607 +4324,519 @@ private fun SignatureCaptureDialog(
                                 }
                                 drawPath(
                                     path = path,
-                                    color = strokeColor,
+                                    color = Color(0xFF143C4E),
                                     style = Stroke(width = 5f, cap = StrokeCap.Round, join = StrokeJoin.Round)
                                 )
                             }
                         }
                     }
                 }
-                TextButton(onClick = { strokes = emptyList(); currentStroke = emptyList() }) {
-                    Text(tr(lang, "Clear Signature", "Limpiar Firma"))
+                TextButton(onClick = { strokes.clear(); currentStroke = emptyList() }) {
+                    Text(tr(lang, "Clear Signature", "Limpiar firma"))
                 }
             }
         },
         confirmButton = {
             Button(
                 onClick = {
-                    val w = boxSize.width.coerceAtLeast(1).toFloat()
-                    val h = boxSize.height.coerceAtLeast(1).toFloat()
+                    val w = canvasSize.width.coerceAtLeast(1).toFloat()
+                    val h = canvasSize.height.coerceAtLeast(1).toFloat()
                     val serialized = strokes.joinToString(";") { stroke ->
                         stroke.joinToString("|") { pt ->
                             val nx = (pt.x / w).coerceIn(0f, 1f)
                             val ny = (pt.y / h).coerceIn(0f, 1f)
-                            String.format(Locale.US, "%.4f,%.4f", nx, ny)
+                            "${"%.4f".format(Locale.US, nx)},${"%.4f".format(Locale.US, ny)}"
                         }
                     }
                     onSaveSignature(serialized)
                 },
                 enabled = strokes.isNotEmpty()
-            ) {
-                Text(tr(lang, "Save Signature", "Guardar Firma"))
-            }
+            ) { Text(tr(lang, "Save Signature", "Guardar firma")) }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text(tr(lang, "Cancel", "Cancelar"))
-            }
+            TextButton(onClick = onDismiss) { Text(tr(lang, "Cancel", "Cancelar")) }
         }
     )
 }
 
-@Composable
-private fun ClientsScreen(
-    db: AppDatabase,
-    clients: List<ClientEntity>,
-    lang: String,
-    onNewEstimateForClient: (ClientEntity) -> Unit
+data class EstimateSettings(
+    val electricianHourly: Double = 40.0,
+    val helperHourly: Double = 25.0,
+    val reservePercent: Double = 20.0,
+    val overheadHourly: Double = 12.50,
+    val marginPercent: Double = 30.0,
+    val minimumVisit: Double = 125.0,
+    val applyMinimumVisit: Boolean = false,
+    val companyLicense: String = "",
+    val companyPhone: String = "",
+    val brandName: String = "ApexBid",
+    val defaultStartAddress: String = "",
+    val languageCode: String = "en",
+    val themeMode: String = "auto"
 ) {
-    val scope = rememberCoroutineScope()
-    var name by remember { mutableStateOf("") }
-    var phone by remember { mutableStateOf("") }
-    var email by remember { mutableStateOf("") }
-    var address by remember { mutableStateOf("") }
-    var editingId by remember { mutableLongStateOf(0L) }
+    val hourlyOperatingCost: Double
+        get() = (electricianHourly + helperHourly) * (1.0 + reservePercent / 100.0) + overheadHourly
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        Text(
-            text = if (editingId == 0L) tr(lang, "Add New Client", "Agregar Nuevo Cliente") else tr(lang, "Edit Client", "Editar Cliente"),
-            style = MaterialTheme.typography.titleLarge,
-            fontWeight = FontWeight.Bold
-        )
-
-        OutlinedTextField(
-            value = name,
-            onValueChange = { name = it },
-            label = { Text(tr(lang, "Client Name", "Nombre del Cliente")) },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth()
-        )
-        OutlinedTextField(
-            value = phone,
-            onValueChange = { phone = it },
-            label = { Text(tr(lang, "Phone (XXX) XXX-XXXX", "Teléfono (XXX) XXX-XXXX")) },
-            singleLine = true,
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
-            modifier = Modifier.fillMaxWidth()
-        )
-        OutlinedTextField(
-            value = email,
-            onValueChange = { email = it },
-            label = { Text(tr(lang, "Email (for PDF delivery)", "Email (para envío de PDF)")) },
-            singleLine = true,
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
-            modifier = Modifier.fillMaxWidth()
-        )
-        OutlinedTextField(
-            value = address,
-            onValueChange = { address = it },
-            label = { Text(tr(lang, "Job Address", "Dirección de Obra")) },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth()
-        )
-
-        Button(
-            onClick = {
-                if (name.isNotBlank()) {
-                    scope.launch {
-                        val entity = ClientEntity(
-                            id = editingId,
-                            name = name.trim(),
-                            phone = phone.trim(),
-                            email = email.trim(),
-                            address = formatAddressSuggestion(address)
-                        )
-                        if (editingId == 0L) db.clientDao().insert(entity) else db.clientDao().update(entity)
-                        editingId = 0L
-                        name = ""
-                        phone = ""
-                        email = ""
-                        address = ""
-                    }
-                }
-            },
-            enabled = name.isNotBlank(),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Text(tr(lang, "Save Client", "Guardar Cliente"))
-        }
-
-        HorizontalDivider()
-
-        Text(
-            text = tr(lang, "Saved Clients (${clients.size})", "Clientes Guardados (${clients.size})"),
-            style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.Bold
-        )
-
-        clients.forEach { c ->
-            Card {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(c.name, fontWeight = FontWeight.Bold)
-                        if (c.phone.isNotBlank()) Text(c.phone, style = MaterialTheme.typography.bodySmall)
-                        if (c.address.isNotBlank()) Text(formatAddressSuggestion(c.address), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                    Row {
-                        IconButton(onClick = { onNewEstimateForClient(c) }) {
-                            Icon(Icons.Default.Calculate, contentDescription = "Estimate", tint = MaterialTheme.colorScheme.primary)
-                        }
-                        IconButton(onClick = {
-                            editingId = c.id
-                            name = c.name
-                            phone = c.phone
-                            email = c.email
-                            address = c.address
-                        }) {
-                            Icon(Icons.Default.Edit, contentDescription = "Edit")
-                        }
-                        IconButton(onClick = { scope.launch { db.clientDao().delete(c) } }) {
-                            Icon(Icons.Default.Delete, contentDescription = "Delete")
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun BusinessOverviewScreen(
-    quotes: List<QuoteEntity>,
-    appointments: List<AppointmentEntity>,
-    settings: AppSettingsEntity,
-    lang: String
-) {
-    val context = LocalContext.current
-    val money = remember { NumberFormat.getCurrencyInstance(Locale.US) }
-    var period by remember { mutableStateOf("MONTH") }
-
-    val now = System.currentTimeMillis()
-    val startMs = remember(period) {
-        val cal = Calendar.getInstance()
-        when (period) {
-            "WEEK" -> cal.add(Calendar.DAY_OF_YEAR, -7)
-            "MONTH" -> cal.set(Calendar.DAY_OF_MONTH, 1)
-            "6M" -> cal.add(Calendar.MONTH, -6)
-            else -> cal.timeInMillis = 0L
-        }
-        cal.timeInMillis
+    fun save(context: Context) {
+        context.getSharedPreferences("estimate_settings", Context.MODE_PRIVATE).edit()
+            .putString("electrician", electricianHourly.toString())
+            .putString("helper", helperHourly.toString())
+            .putString("reserve", reservePercent.toString())
+            .putString("overhead", overheadHourly.toString())
+            .putString("margin", marginPercent.toString())
+            .putString("minimum", minimumVisit.toString())
+            .putBoolean("apply_minimum", applyMinimumVisit)
+            .putString("company_license", companyLicense)
+            .putString("company_phone", formatUsPhoneInput(companyPhone))
+            .putString("brand_name", brandName)
+            .putString("default_start_address", defaultStartAddress)
+            .putString("language_code", languageCode)
+            .putString("theme_mode", themeMode)
+            .apply()
     }
 
-    val filteredQuotes = remember(quotes, startMs) { quotes.filter { it.createdAt >= startMs } }
-    val invoiced = filteredQuotes.filter { it.status == "Facturada" }.sumOf { it.total }
-    val approved = filteredQuotes.filter { it.status == "Aprobada" }.sumOf { it.total }
-    val pending = filteredQuotes.filter { it.status == "Pendiente" }.sumOf { it.total }
-    val periodAppts = remember(appointments, startMs) { appointments.filter { it.scheduledAt >= startMs } }
-    val completedJobs = periodAppts.count { it.status == "Completada" }
-
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Text(
-                text = tr(lang, "Business Overview", "Resumen del Negocio"),
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.Bold
+    companion object {
+        fun load(context: Context): EstimateSettings {
+            val p = context.getSharedPreferences("estimate_settings", Context.MODE_PRIVATE)
+            fun number(key: String, default: Double) = p.getString(key, null)?.toDoubleOrNull() ?: default
+            return EstimateSettings(
+                electricianHourly = number("electrician", 40.0),
+                helperHourly = number("helper", 25.0),
+                reservePercent = number("reserve", 20.0),
+                overheadHourly = number("overhead", 12.50),
+                marginPercent = number("margin", 30.0),
+                minimumVisit = number("minimum", 125.0),
+                applyMinimumVisit = p.getBoolean("apply_minimum", false),
+                companyLicense = p.getString("company_license", "") ?: "",
+                companyPhone = formatUsPhoneInput(p.getString("company_phone", "") ?: ""),
+                brandName = p.getString("brand_name", "ApexBid") ?: "ApexBid",
+                defaultStartAddress = p.getString("default_start_address", "") ?: "",
+                languageCode = p.getString("language_code", "en") ?: "en",
+                themeMode = p.getString("theme_mode", "auto") ?: "auto"
             )
-            Button(onClick = {
-                val periodLabel = when (period) {
-                    "WEEK" -> tr(lang, "This Week", "Esta Semana")
-                    "MONTH" -> tr(lang, "This Month", "Este Mes")
-                    "6M" -> tr(lang, "Last 6 Months", "Últimos 6 Meses")
-                    else -> tr(lang, "All Time", "Histórico Total")
-                }
-                val pdf = BusinessReportPdf.create(
-                    context = context,
-                    periodLabel = periodLabel,
-                    quotes = filteredQuotes,
-                    appointments = periodAppts,
-                    brandName = settings.businessName,
-                    companyLicense = settings.electricalLicense,
-                    companyPhone = settings.companyPhone,
-                    languageCode = lang
-                )
-                pdf.uri?.let { uri ->
-                    val share = Intent(Intent.ACTION_SEND).apply {
-                        type = "application/pdf"
-                        putExtra(Intent.EXTRA_STREAM, uri)
-                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                    }
-                    context.startActivity(Intent.createChooser(share, pdf.fileName))
-                }
-            }) {
-                Icon(Icons.Default.PictureAsPdf, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(6.dp))
-                Text(tr(lang, "Export PDF", "Exportar PDF"))
-            }
-        }
-
-        Row(
-            modifier = Modifier.horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            listOf(
-                "WEEK" to tr(lang, "This Week", "Esta Semana"),
-                "MONTH" to tr(lang, "This Month", "Este Mes"),
-                "6M" to tr(lang, "Last 6 Months", "Últimos 6 Meses"),
-                "ALL" to tr(lang, "All Time", "Todo")
-            ).forEach { (key, label) ->
-                FilterChip(
-                    selected = period == key,
-                    onClick = { period = key },
-                    label = { Text(label) }
-                )
-            }
-        }
-
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            MetricTile(tr(lang, "Invoiced", "Facturado"), money.format(invoiced), Modifier.weight(1f))
-            MetricTile(tr(lang, "Approved", "Aprobado"), money.format(approved), Modifier.weight(1f))
-        }
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            MetricTile(tr(lang, "Pending", "Pendiente"), money.format(pending), Modifier.weight(1f))
-            MetricTile(tr(lang, "Completed Jobs", "Trabajos Completados"), "$completedJobs / ${periodAppts.size}", Modifier.weight(1f))
         }
     }
 }
 
 @Composable
-private fun SettingsScreen(
-    db: AppDatabase,
-    settings: AppSettingsEntity,
-    quotes: List<QuoteEntity>,
-    clients: List<ClientEntity>,
-    appointments: List<AppointmentEntity>,
-    lang: String
+fun SettingsScreen(
+    settings: EstimateSettings,
+    onSave: (EstimateSettings) -> Unit,
+    onExportBackup: (Uri) -> Unit,
+    onImportBackup: (Uri) -> Unit
 ) {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
+    var electrician by remember(settings) { mutableStateOf(settings.electricianHourly.toString()) }
+    var helper by remember(settings) { mutableStateOf(settings.helperHourly.toString()) }
+    var reserve by remember(settings) { mutableStateOf(settings.reservePercent.toString()) }
+    var overhead by remember(settings) { mutableStateOf(settings.overheadHourly.toString()) }
+    var margin by remember(settings) { mutableStateOf(settings.marginPercent.toString()) }
+    var minimum by remember(settings) { mutableStateOf(settings.minimumVisit.toString()) }
+    var applyMin by remember(settings) { mutableStateOf(settings.applyMinimumVisit) }
+    var license by remember(settings) { mutableStateOf(settings.companyLicense) }
+    var compPhone by remember(settings) { mutableStateOf(settings.companyPhone.filter { it.isDigit() }.take(10)) }
+    var brandName by remember(settings) { mutableStateOf(settings.brandName) }
+    var defaultStartAddress by remember(settings) { mutableStateOf(settings.defaultStartAddress) }
+    var selectedLang by remember(settings) { mutableStateOf(settings.languageCode) }
+    var selectedTheme by remember(settings) { mutableStateOf(settings.themeMode) }
+    var permissionCheckTrigger by remember { mutableStateOf(0) }
 
-    var businessName by remember(settings) { mutableStateOf(settings.businessName) }
-    var license by remember(settings) { mutableStateOf(settings.electricalLicense) }
-    var phone by remember(settings) { mutableStateOf(settings.companyPhone) }
-    var startAddress by remember(settings) { mutableStateOf(settings.defaultStartAddress) }
-    var leadRate by remember(settings) { mutableStateOf(settings.leadRate.toString()) }
-    var helperRate by remember(settings) { mutableStateOf(settings.helperRate.toString()) }
-    var reservePct by remember(settings) { mutableStateOf(settings.reservePercent.toString()) }
-    var overhead by remember(settings) { mutableStateOf(settings.overheadPerHour.toString()) }
-    var marginPct by remember(settings) { mutableStateOf(settings.targetMarginPercent.toString()) }
-    var minVisit by remember(settings) { mutableStateOf(settings.minimumVisitCharge.toString()) }
-    var applyMin by remember(settings) { mutableStateOf(settings.applyMinimumVisitCharge) }
+    val lang = selectedLang
 
-    val permissionList = remember {
-        buildList {
-            add(Manifest.permission.CAMERA)
-            add(Manifest.permission.ACCESS_FINE_LOCATION)
-            add(Manifest.permission.READ_CONTACTS)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                add(Manifest.permission.READ_MEDIA_IMAGES)
-            } else {
-                add(Manifest.permission.READ_EXTERNAL_STORAGE)
-            }
+    val permissionsLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) {
+        permissionCheckTrigger++
+        Toast.makeText(context, tr(lang, "Permissions updated", "Estado de permisos actualizado"), Toast.LENGTH_SHORT).show()
+    }
+
+    val hasCamera = remember(permissionCheckTrigger) {
+        ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+    }
+    val hasGallery = remember(permissionCheckTrigger) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            ContextCompat.checkSelfPermission(context, Manifest.permission.READ_MEDIA_IMAGES) == PackageManager.PERMISSION_GRANTED
+        } else {
+            ContextCompat.checkSelfPermission(context, Manifest.permission.READ_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED
         }
     }
-    var permTick by remember { mutableIntStateOf(0) }
-    val permLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
-        permTick++
+    val hasLocation = remember(permissionCheckTrigger) {
+        ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
+        ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+    }
+    val hasContacts = remember(permissionCheckTrigger) {
+        ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED
     }
 
-    val logoLauncher = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
+    val logoFile = remember { File(context.filesDir, "company_logo.png") }
+    var logoVersion by remember { mutableStateOf(0) }
+    val currentLogoBitmap = remember(logoVersion) {
+        if (logoFile.exists()) BitmapFactory.decodeFile(logoFile.absolutePath)?.asImageBitmap() else null
+    }
+
+    val logoLauncher = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) {
-            scope.launch(Dispatchers.IO) {
+            try {
                 context.contentResolver.openInputStream(uri)?.use { input ->
-                    val outFile = File(context.filesDir, "company_logo.png")
-                    FileOutputStream(outFile).use { output -> input.copyTo(output) }
+                    val bmp = BitmapFactory.decodeStream(input)
+                    if (bmp != null) {
+                        FileOutputStream(logoFile).use { out ->
+                            bmp.compress(Bitmap.CompressFormat.PNG, 95, out)
+                        }
+                        logoVersion++
+                        Toast.makeText(context, tr(lang, "Custom logo updated", "Logo personalizado actualizado"), Toast.LENGTH_SHORT).show()
+                    }
                 }
-                withContext(Dispatchers.Main) {
-                    Toast.makeText(context, tr(lang, "Logo updated", "Logo actualizado"), Toast.LENGTH_SHORT).show()
-                }
+            } catch (e: Exception) {
+                Toast.makeText(context, "Error: ${e.message}", Toast.LENGTH_SHORT).show()
             }
         }
     }
 
-    val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri: Uri? ->
-        if (uri != null) {
-            scope.launch(Dispatchers.IO) {
-                val root = JSONObject().apply {
-                    put("quotes", JSONArray().apply {
-                        quotes.forEach { q ->
-                            put(JSONObject().apply {
-                                put("clientName", q.clientName)
-                                put("clientPhone", q.clientPhone)
-                                put("clientEmail", q.clientEmail)
-                                put("clientAddress", q.clientAddress)
-                                put("serviceName", q.serviceName)
-                                put("descriptionEn", q.descriptionEn)
-                                put("descriptionEs", q.descriptionEs)
-                                put("observations", q.observations)
-                                put("quantity", q.quantity)
-                                put("multiplier", q.multiplier)
-                                put("extraMaterials", q.extraMaterials)
-                                put("total", q.total)
-                                put("status", q.status)
-                                put("createdAt", q.createdAt)
-                                put("signatureData", q.signatureData)
-                                put("signedAt", q.signedAt)
-                            })
-                        }
-                    })
-                    put("clients", JSONArray().apply {
-                        clients.forEach { c ->
-                            put(JSONObject().apply {
-                                put("name", c.name)
-                                put("phone", c.phone)
-                                put("email", c.email)
-                                put("address", c.address)
-                            })
-                        }
-                    })
-                    put("appointments", JSONArray().apply {
-                        appointments.forEach { a ->
-                            put(JSONObject().apply {
-                                put("clientName", a.clientName)
-                                put("clientPhone", a.clientPhone)
-                                put("clientAddress", a.clientAddress)
-                                put("workSummary", a.workSummary)
-                                put("scheduledAt", a.scheduledAt)
-                                put("durationMinutes", a.durationMinutes)
-                                put("status", a.status)
-                            })
-                        }
-                    })
-                }
-                context.contentResolver.openOutputStream(uri)?.use { it.write(root.toString(2).toByteArray()) }
-                withContext(Dispatchers.Main) {
-                    Toast.makeText(context, tr(lang, "Backup exported", "Respaldo exportado"), Toast.LENGTH_SHORT).show()
-                }
-            }
-        }
-    }
+    val exportLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/json")
+    ) { uri -> if (uri != null) onExportBackup(uri) }
 
-    val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
-        if (uri != null) {
-            scope.launch(Dispatchers.IO) {
-                val raw = context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }.orEmpty()
-                if (raw.isNotBlank()) {
-                    val root = JSONObject(raw)
-                    root.optJSONArray("clients")?.let { arr ->
-                        for (i in 0 until arr.length()) {
-                            val o = arr.getJSONObject(i)
-                            db.clientDao().insert(
-                                ClientEntity(
-                                    name = o.optString("name"),
-                                    phone = o.optString("phone"),
-                                    email = o.optString("email"),
-                                    address = o.optString("address")
-                                )
-                            )
-                        }
-                    }
-                    root.optJSONArray("quotes")?.let { arr ->
-                        for (i in 0 until arr.length()) {
-                            val o = arr.getJSONObject(i)
-                            db.quoteDao().insert(
-                                QuoteEntity(
-                                    clientName = o.optString("clientName"),
-                                    clientPhone = o.optString("clientPhone"),
-                                    clientEmail = o.optString("clientEmail"),
-                                    clientAddress = o.optString("clientAddress"),
-                                    serviceName = o.optString("serviceName"),
-                                    descriptionEn = o.optString("descriptionEn"),
-                                    descriptionEs = o.optString("descriptionEs"),
-                                    observations = o.optString("observations"),
-                                    quantity = o.optDouble("quantity", 1.0),
-                                    multiplier = o.optDouble("multiplier", 1.0),
-                                    extraMaterials = o.optDouble("extraMaterials", 0.0),
-                                    total = o.optDouble("total", 0.0),
-                                    status = o.optString("status", "Pendiente"),
-                                    createdAt = o.optLong("createdAt", System.currentTimeMillis()),
-                                    signatureData = o.optString("signatureData"),
-                                    signedAt = o.optLong("signedAt", 0L)
-                                )
-                            )
-                        }
-                    }
-                    root.optJSONArray("appointments")?.let { arr ->
-                        for (i in 0 until arr.length()) {
-                            val o = arr.getJSONObject(i)
-                            db.appointmentDao().insert(
-                                AppointmentEntity(
-                                    clientName = o.optString("clientName"),
-                                    clientPhone = o.optString("clientPhone"),
-                                    clientAddress = o.optString("clientAddress"),
-                                    workSummary = o.optString("workSummary"),
-                                    scheduledAt = o.optLong("scheduledAt", System.currentTimeMillis()),
-                                    durationMinutes = o.optInt("durationMinutes", 60),
-                                    status = o.optString("status", "Programada")
-                                )
-                            )
-                        }
-                    }
-                }
-                withContext(Dispatchers.Main) {
-                    Toast.makeText(context, tr(lang, "Backup restored", "Respaldo restaurado"), Toast.LENGTH_SHORT).show()
-                }
+    val importLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri -> if (uri != null) onImportBackup(uri) }
+
+    val e = electrician.toDoubleOrNull() ?: 0.0
+    val h = helper.toDoubleOrNull() ?: 0.0
+    val r = reserve.toDoubleOrNull() ?: 0.0
+    val o = overhead.toDoubleOrNull() ?: 0.0
+    val m = margin.toDoubleOrNull() ?: 0.0
+    val min = minimum.toDoubleOrNull() ?: 0.0
+    val preview = (e + h) * (1 + r / 100.0) + o
+
+    val versionLabel = remember {
+        try {
+            val pInfo = context.packageManager.getPackageInfo(context.packageName, 0)
+            val code = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                pInfo.longVersionCode
+            } else {
+                @Suppress("DEPRECATION")
+                pInfo.versionCode.toLong()
             }
+            "v${pInfo.versionName} (Build $code)"
+        } catch (ex: Exception) {
+            "v1.6.0"
         }
     }
 
     Column(
-        modifier = Modifier
+        Modifier
             .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+            .verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(9.dp)
     ) {
-        Text(tr(lang, "Display & Contrast Theme", "Tema y Contraste de Pantalla"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            listOf(
-                "auto" to tr(lang, "Auto", "Auto"),
-                "light" to tr(lang, "Light", "Claro"),
-                "dark" to tr(lang, "Dark", "Oscuro")
-            ).forEach { (mode, label) ->
-                FilterChip(
-                    selected = settings.themeMode == mode,
-                    onClick = { scope.launch { db.settingsDao().saveSettings(settings.copy(themeMode = mode)) } },
-                    label = { Text(label) }
+        Text(tr(lang, "Display & Contrast Theme", "Apariencia y Contraste"), style = MaterialTheme.typography.titleLarge)
+        Card(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    tr(lang, "Auto mode switches to Dark Theme from 6:30 PM to 6:30 AM:", "El modo Automático activa el Tema Oscuro de 6:30 PM a 6:30 AM:"),
+                    style = MaterialTheme.typography.bodySmall
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(
+                        selected = selectedTheme == "auto",
+                        onClick = {
+                            selectedTheme = "auto"
+                            onSave(settings.copy(themeMode = "auto"))
+                        },
+                        label = { Text(tr(lang, "Auto", "Auto")) },
+                        leadingIcon = { Icon(Icons.Filled.BrightnessAuto, contentDescription = null, modifier = Modifier.size(16.dp)) }
+                    )
+                    FilterChip(
+                        selected = selectedTheme == "light",
+                        onClick = {
+                            selectedTheme = "light"
+                            onSave(settings.copy(themeMode = "light"))
+                        },
+                        label = { Text(tr(lang, "Light", "Claro")) },
+                        leadingIcon = { Icon(Icons.Filled.LightMode, contentDescription = null, modifier = Modifier.size(16.dp)) }
+                    )
+                    FilterChip(
+                        selected = selectedTheme == "dark",
+                        onClick = {
+                            selectedTheme = "dark"
+                            onSave(settings.copy(themeMode = "dark"))
+                        },
+                        label = { Text(tr(lang, "Dark", "Oscuro")) },
+                        leadingIcon = { Icon(Icons.Filled.DarkMode, contentDescription = null, modifier = Modifier.size(16.dp)) }
+                    )
+                }
+            }
+        }
+
+        HorizontalDivider(Modifier.padding(vertical = 4.dp))
+
+        Text(tr(lang, "Language / Idioma", "Idioma / Language"), style = MaterialTheme.typography.titleLarge)
+        Card(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(
+                        selected = selectedLang == "en",
+                        onClick = {
+                            selectedLang = "en"
+                            onSave(settings.copy(languageCode = "en"))
+                        },
+                        label = { Text("English (Default)") },
+                        leadingIcon = { Icon(Icons.Filled.Language, contentDescription = null, modifier = Modifier.size(16.dp)) }
+                    )
+                    FilterChip(
+                        selected = selectedLang == "es",
+                        onClick = {
+                            selectedLang = "es"
+                            onSave(settings.copy(languageCode = "es"))
+                        },
+                        label = { Text("Español") },
+                        leadingIcon = { Icon(Icons.Filled.Language, contentDescription = null, modifier = Modifier.size(16.dp)) }
+                    )
+                }
+            }
+        }
+
+        HorizontalDivider(Modifier.padding(vertical = 4.dp))
+
+        Text(tr(lang, "Brand Identity & Logo (PDF)", "Identidad de Marca y Logo (PDF)"), style = MaterialTheme.typography.titleLarge)
+        Card(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    if (currentLogoBitmap != null) {
+                        Image(bitmap = currentLogoBitmap, contentDescription = "Company Logo", modifier = Modifier.size(56.dp))
+                    } else {
+                        ApexBidLogo(size = 56.dp)
+                    }
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            if (currentLogoBitmap != null) tr(lang, "Custom logo active", "Logo personalizado activo")
+                            else tr(lang, "ApexBid vector logo active", "Logo vectorial ApexBid activo"),
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(onClick = { logoLauncher.launch("image/*") }) {
+                                Text(tr(lang, "Change Image", "Cambiar imagen"))
+                            }
+                            if (currentLogoBitmap != null) {
+                                TextButton(onClick = {
+                                    logoFile.delete()
+                                    logoVersion++
+                                }) { Text(tr(lang, "Use ApexBid", "Usar ApexBid")) }
+                            }
+                        }
+                    }
+                }
+                OutlinedTextField(brandName, { brandName = it }, label = { Text(tr(lang, "Business Name (App & PDF)", "Nombre comercial en app y PDF")) }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+                OutlinedTextField(license, { license = it }, label = { Text(tr(lang, "Electrical License (optional on PDF)", "Licencia eléctrica (opcional en PDF)")) }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+                OutlinedTextField(
+                    value = compPhone,
+                    onValueChange = { compPhone = it.filter { c -> c.isDigit() }.take(10) },
+                    label = { Text(tr(lang, "Company Phone (XXX) XXX-XXXX", "Teléfono de empresa (XXX) XXX-XXXX")) },
+                    visualTransformation = UsPhoneVisualTransformation(),
+                    modifier = Modifier.fillMaxWidth(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                    singleLine = true
+                )
+                OutlinedTextField(
+                    value = defaultStartAddress,
+                    onValueChange = { defaultStartAddress = it },
+                    label = { Text(tr(lang, "Default Starting Address (Daily Routes)", "Dirección base de salida (para rutas diarias)")) },
+                    placeholder = { Text("Home, Shop, or Warehouse address") },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true
                 )
             }
         }
 
-        Text(tr(lang, "Brand Identity & Logo (PDF)", "Identidad de Marca y Logo (PDF)"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Image(
-                painter = painterResource(id = R.drawable.apexbid_icon),
-                contentDescription = "Brand Logo",
-                modifier = Modifier.size(48.dp).clip(RoundedCornerShape(10.dp))
-            )
-            OutlinedButton(onClick = { logoLauncher.launch("image/*") }) {
-                Text(tr(lang, "Change Image", "Cambiar Imagen"))
+        HorizontalDivider(Modifier.padding(vertical = 4.dp))
+
+        Text(tr(lang, "Device Permissions & Privacy", "Permisos del Dispositivo y Privacidad"), style = MaterialTheme.typography.titleLarge)
+        Card(
+            Modifier.fillMaxWidth(),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f))
+        ) {
+            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Icon(Icons.Filled.VerifiedUser, contentDescription = null, tint = MaterialTheme.colorScheme.secondary)
+                    Text(tr(lang, "Transparent control & 100% local storage", "Control transparente y almacenamiento 100% local"), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                }
+                Text(
+                    tr(
+                        lang,
+                        "Your clients, appointments, estimates, photos, and signatures stay strictly on this device. Permissions are only used when you trigger an action:",
+                        "Tus clientes, citas, cotizaciones, fotos y firmas se almacenan únicamente dentro de este dispositivo. Los permisos se usan exclusivamente cuando ejecutas una acción:"
+                    ),
+                    style = MaterialTheme.typography.bodySmall
+                )
+
+                PermissionStatusRow(
+                    lang = lang,
+                    title = tr(lang, "Camera", "Cámara"),
+                    purpose = tr(lang, "Capture job photos and scan parts with Google Lens.", "Capturar fotos de obra y escanear piezas con Google Lens."),
+                    granted = hasCamera
+                )
+                PermissionStatusRow(
+                    lang = lang,
+                    title = tr(lang, "Gallery & Storage", "Galería y Almacenamiento"),
+                    purpose = tr(lang, "Attach existing photos, upload logo, and save PDFs.", "Adjuntar fotos existentes, cargar logo y guardar PDFs."),
+                    granted = hasGallery
+                )
+                PermissionStatusRow(
+                    lang = lang,
+                    title = tr(lang, "Location", "Ubicación"),
+                    purpose = tr(lang, "Optimize daily routes and calculate live GPS arrival time.", "Optimizar rutas diarias y calcular hora estimada de llegada GPS."),
+                    granted = hasLocation
+                )
+                PermissionStatusRow(
+                    lang = lang,
+                    title = tr(lang, "Contacts", "Contactos"),
+                    purpose = tr(lang, "Auto-fill name & phone when importing SMS.", "Autocompletar nombre y teléfono al importar SMS."),
+                    granted = hasContacts
+                )
+
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(
+                        onClick = { permissionsLauncher.launch(requiredRuntimePermissions()) },
+                        modifier = Modifier.weight(1.2f)
+                    ) {
+                        Icon(Icons.Filled.CheckCircle, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text(tr(lang, "Enable Permissions", "Activar permisos"), maxLines = 1)
+                    }
+                    OutlinedButton(
+                        onClick = { openAppSystemSettings(context) },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(Icons.Filled.Settings, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text(tr(lang, "Android Settings", "Ajustes Android"), maxLines = 1)
+                    }
+                }
             }
         }
 
-        OutlinedTextField(value = businessName, onValueChange = { businessName = it }, label = { Text(tr(lang, "Business Name (App & PDF)", "Nombre Comercial (App y PDF)")) }, singleLine = true, modifier = Modifier.fillMaxWidth())
-        OutlinedTextField(value = license, onValueChange = { license = it }, label = { Text(tr(lang, "Electrical License (optional on PDF)", "Licencia Eléctrica (opcional en PDF)")) }, singleLine = true, modifier = Modifier.fillMaxWidth())
-        OutlinedTextField(value = phone, onValueChange = { phone = it }, label = { Text(tr(lang, "Company Phone (XXX) XXX-XXXX", "Teléfono de Empresa")) }, singleLine = true, modifier = Modifier.fillMaxWidth())
-        OutlinedTextField(value = startAddress, onValueChange = { startAddress = it }, label = { Text(tr(lang, "Default Starting Address (Daily Routes)", "Dirección Base de Salida (Rutas)")) }, singleLine = true, modifier = Modifier.fillMaxWidth())
+        HorizontalDivider(Modifier.padding(vertical = 4.dp))
 
-        Text(tr(lang, "Device Permissions & Privacy", "Permisos del Dispositivo y Privacidad"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(onClick = { permLauncher.launch(permissionList.toTypedArray()) }, modifier = Modifier.weight(1f)) {
-                Text(tr(lang, "Enable Permissions", "Activar Permisos"))
-            }
-            OutlinedButton(
-                onClick = {
-                    val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null))
-                    context.startActivity(intent)
-                },
-                modifier = Modifier.weight(1f)
-            ) {
-                Text(tr(lang, "Android Settings", "Ajustes Android"))
-            }
-        }
+        Text(tr(lang, "Pricing Configuration", "Configuración de precios"), style = MaterialTheme.typography.titleLarge)
+        Text(
+            tr(lang, "Internal rates only — never shown on customer PDFs.", "Estos valores son internos y nunca aparecen en el PDF del cliente."),
+            style = MaterialTheme.typography.bodySmall
+        )
 
-        Text(tr(lang, "Pricing Configuration", "Configuración de Tarifas"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-        OutlinedTextField(value = leadRate, onValueChange = { leadRate = it }, label = { Text(tr(lang, "Lead Electrician $/hr", "Electricista Principal $/hr")) }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.fillMaxWidth())
-        OutlinedTextField(value = helperRate, onValueChange = { helperRate = it }, label = { Text(tr(lang, "Helper $/hr", "Ayudante $/hr")) }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.fillMaxWidth())
-        OutlinedTextField(value = reservePct, onValueChange = { reservePct = it }, label = { Text(tr(lang, "Additional Reserve (%)", "Reserva Adicional (%)")) }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.fillMaxWidth())
-        OutlinedTextField(value = overhead, onValueChange = { overhead = it }, label = { Text(tr(lang, "Overhead $/hr", "Gastos Fijos $/hr")) }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.fillMaxWidth())
-        OutlinedTextField(value = marginPct, onValueChange = { marginPct = it }, label = { Text(tr(lang, "Target Margin (%)", "Margen Objetivo (%)")) }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.fillMaxWidth())
-        OutlinedTextField(value = minVisit, onValueChange = { minVisit = it }, label = { Text(tr(lang, "Minimum Visit Charge ($)", "Cargo Mínimo por Visita ($)")) }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.fillMaxWidth())
+        OutlinedTextField(electrician, { electrician = it }, label = { Text(tr(lang, "Lead Electrician $/hr", "Electricista principal $/hora")) }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+        OutlinedTextField(helper, { helper = it }, label = { Text(tr(lang, "Helper $/hr", "Ayudante $/hora")) }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+        OutlinedTextField(reserve, { reserve = it }, label = { Text(tr(lang, "Additional Reserve (%)", "Provisión adicional (%)")) }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+        OutlinedTextField(overhead, { overhead = it }, label = { Text(tr(lang, "Overhead $/hr", "Gastos indirectos $/hora")) }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+        OutlinedTextField(margin, { margin = it }, label = { Text(tr(lang, "Target Margin (%)", "Margen objetivo (%)")) }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+        OutlinedTextField(minimum, { minimum = it }, label = { Text(tr(lang, "Minimum Visit Charge ($)", "Cargo mínimo por visita ($)")) }, modifier = Modifier.fillMaxWidth(), singleLine = true)
 
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(end = 6.dp),
+            Modifier
+             .fillMaxWidth()
+             .padding(end = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Text(
-                text = tr(lang, "Apply minimum visit charge automatically", "Aplicar cargo mínimo automáticamente"),
-                style = MaterialTheme.typography.bodyMedium,
-                modifier = Modifier.weight(1f)
-            )
+            Text(tr(lang, "Apply minimum visit charge automatically", "Aplicar cargo mínimo automáticamente"), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
             Switch(checked = applyMin, onCheckedChange = { applyMin = it })
         }
 
-        val crewCost = (leadRate.toDoubleOrNull() ?: 0.0) + (helperRate.toDoubleOrNull() ?: 0.0) + (overhead.toDoubleOrNull() ?: 0.0)
-        Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
-            Column(modifier = Modifier.padding(12.dp)) {
-                Text(tr(lang, "Calculation Preview", "Vista Previa de Cálculo"), style = MaterialTheme.typography.labelMedium)
-                Text(
-                    text = "${tr(lang, "Crew Operating Cost", "Costo Operativo Cuadrilla")}: $${String.format(Locale.US, "%.2f", crewCost)}/hr",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold
-                )
+        Card(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(tr(lang, "Calculation Preview", "Vista previa del cálculo"), style = MaterialTheme.typography.titleMedium)
+                Text("${tr(lang, "Crew Operating Cost", "Costo operativo del equipo")}: ${NumberFormat.getCurrencyInstance(Locale.US).format(preview)}/hr", style = MaterialTheme.typography.titleLarge)
+                Text(tr(lang, "Price = Total Cost ÷ (1 − Margin)", "Precio = costo total ÷ (1 − margen)"))
             }
         }
 
         Button(
             onClick = {
-                scope.launch {
-                    db.settingsDao().saveSettings(
-                        settings.copy(
-                            businessName = businessName.trim().ifBlank { "ApexBid" },
-                            electricalLicense = license.trim(),
-                            companyPhone = phone.trim(),
-                            defaultStartAddress = formatAddressSuggestion(startAddress),
-                            leadRate = leadRate.toDoubleOrNull() ?: settings.leadRate,
-                            helperRate = helperRate.toDoubleOrNull() ?: settings.helperRate,
-                            reservePercent = reservePct.toDoubleOrNull() ?: settings.reservePercent,
-                            overheadPerHour = overhead.toDoubleOrNull() ?: settings.overheadPerHour,
-                            targetMarginPercent = marginPct.toDoubleOrNull() ?: settings.targetMarginPercent,
-                            minimumVisitCharge = minVisit.toDoubleOrNull() ?: settings.minimumVisitCharge,
-                            applyMinimumVisitCharge = applyMin
+                if (e >= 0 && h >= 0 && r >= 0 && o >= 0 && m in 0.0..90.0 && min >= 0) {
+                    onSave(
+                        EstimateSettings(
+                            e, h, r, o, m, min, applyMin,
+                            license.trim(),
+                            formatUsPhoneInput(compPhone),
+                            brandName.trim().ifBlank { "ApexBid" },
+                            defaultStartAddress.trim(),
+                            selectedLang,
+                            selectedTheme
                         )
                     )
-                    Toast.makeText(context, tr(lang, "Settings saved", "Ajustes guardados"), Toast.LENGTH_SHORT).show()
                 }
             },
-            modifier = Modifier.fillMaxWidth().height(48.dp)
-        ) {
-            Text(tr(lang, "Save Settings", "Guardar Ajustes"), fontWeight = FontWeight.Bold)
-        }
+            modifier = Modifier.fillMaxWidth()
+        ) { Text(tr(lang, "Save Settings", "Guardar configuración")) }
 
-        HorizontalDivider()
+        HorizontalDivider(Modifier.padding(vertical = 8.dp))
 
-        Text(tr(lang, "Local Data Backup (JSON)", "Respaldo Local de Datos (JSON)"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text(tr(lang, "Local Data Backup", "Respaldo de datos locales"), style = MaterialTheme.typography.titleMedium)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedButton(
-                onClick = { exportLauncher.launch("ApexBid_Backup_${System.currentTimeMillis() % 100000}.json") },
+                onClick = { exportLauncher.launch("ApexBid_Backup_${System.currentTimeMillis()}.json") },
                 modifier = Modifier.weight(1f)
-            ) {
-                Text(tr(lang, "Export JSON", "Exportar JSON"))
-            }
+            ) { Text(tr(lang, "Export JSON", "Exportar JSON")) }
             OutlinedButton(
                 onClick = { importLauncher.launch(arrayOf("application/json")) },
                 modifier = Modifier.weight(1f)
-            ) {
-                Text(tr(lang, "Import JSON", "Importar JSON"))
+            ) { Text(tr(lang, "Import JSON", "Importar JSON")) }
+        }
+
+        HorizontalDivider(Modifier.padding(vertical = 8.dp))
+
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            colors = CardDefaults.cardColors(
+                containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+            )
+        ) {
+            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    ApexBidLogo(size = 28.dp)
+                    Column {
+                        Text("ApexBid · Electrical Estimates & Invoices", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                        Text("${tr(lang, "Installed Version", "Versión instalada")}: $versionLabel", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                    }
+                }
+                Spacer(Modifier.height(4.dp))
+                Text("• Editable Per-Service Hours, Multi-Field Search & Locked Invoiced Records", style = MaterialTheme.typography.bodySmall)
+                Text("• Printable Business Financial Reports by Week, Month, 6 Months or All Time", style = MaterialTheme.typography.bodySmall)
+                Text("• Language-Matched PDF Export, Live GPS Arrival Clock & 61 Services", style = MaterialTheme.typography.bodySmall)
             }
         }
     }
 }
 
-private fun isSameDay(aMillis: Long, bMillis: Long): Boolean {
-    val c1 = Calendar.getInstance().apply { timeInMillis = aMillis }
-    val c2 = Calendar.getInstance().apply { timeInMillis = bMillis }
-    return c1.get(Calendar.YEAR) == c2.get(Calendar.YEAR) &&
-        c1.get(Calendar.DAY_OF_YEAR) == c2.get(Calendar.DAY_OF_YEAR)
-}
-
-private fun formatNumberClean(v: Double): String {
-    val rounded = (v * 100.0).roundToInt() / 100.0
-    return if (rounded % 1.0 == 0.0) rounded.toInt().toString() else rounded.toString()
+@Composable
+private fun PermissionStatusRow(lang: String, title: String, purpose: String, granted: Boolean) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.8f), RoundedCornerShape(8.dp))
+            .padding(horizontal = 10.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Column(Modifier.weight(1f).padding(end = 8.dp)) {
+            Text(title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+            Text(purpose, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Surface(
+            color = if (granted) Color(0xFF2D8A78).copy(alpha = 0.2f) else Color(0xFFB3261E).copy(alpha = 0.18f),
+            shape = RoundedCornerShape(6.dp)
+        ) {
+            Text(
+                text = if (granted) tr(lang, "Active", "Activo") else tr(lang, "Pending", "Pendiente"),
+                color = if (granted) MaterialTheme.colorScheme.secondary else Color(0xFFE57373),
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+            )
+        }
+    }
 }
