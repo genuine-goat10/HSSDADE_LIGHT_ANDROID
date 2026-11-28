@@ -343,6 +343,7 @@ object QuotePdf {
         val cleanObservations = quote.observations
             .replace(Regex("""\s*·?\s*\[Extra Materials:\s*\$[0-9,.]+\]"""), "")
             .replace(Regex("""\s*·?\s*\[Tax/Permits:\s*\$[0-9,.]+\]"""), "")
+            .replace(Regex("""\s*·?\s*\[LineItems:\s*[^\]]+\]"""), "")
             .trim()
 
         val termsList = mutableListOf<String>()
@@ -472,8 +473,22 @@ object QuotePdf {
             ?.replace(",", "")
             ?.toDoubleOrNull() ?: 0.0
 
+        val savedLineMap = mutableMapOf<Int, Double>()
+        Regex("""\[LineItems:\s*([^\]]+)\]""").find(quote.observations)?.groupValues?.get(1)?.split("|")?.forEach { entry ->
+            val kv = entry.trim().split("=")
+            if (kv.size == 2) {
+                val id = kv[0].toIntOrNull()
+                val nums = kv[1].split(":").mapNotNull { it.toDoubleOrNull() }
+                if (id != null && nums.size >= 5) {
+                    savedLineMap[id] = nums[4]
+                }
+            }
+        }
+
         val effectiveTotal = (quote.total - taxOrPermit.coerceAtLeast(0.0)).coerceAtLeast(0.0)
-        val extraMatClean = if (extraMat > 0.0 && extraMat <= effectiveTotal) extraMat else 0.0
+        val extraMatClean = if (extraMat > 0.0 && extraMat <= effectiveTotal + 0.01) {
+            minOf(extraMat, effectiveTotal)
+        } else 0.0
         val remainingForWork = (effectiveTotal - extraMatClean).coerceAtLeast(0.0)
 
         if (rawParts.isEmpty()) {
@@ -510,7 +525,8 @@ object QuotePdf {
             val title: String,
             val subtitle: String,
             val qty: Double,
-            val logicalSubtotal: Double
+            val lineSubtotal: Double,
+            val fromExactAppCalc: Boolean
         )
 
         val parsedServices = rawParts.map { part ->
@@ -529,31 +545,37 @@ object QuotePdf {
                 }
             }
 
-            val logicalSub = if (catalogMatch != null) {
-                val baseItemCost = (catalogMatch.hours * 42.0) + catalogMatch.materials
-                Math.round((baseItemCost * itemQty) * 100.0) / 100.0
-            } else {
-                Math.round((65.0 * itemQty) * 100.0) / 100.0
+            val exactAppLine = if (catalogMatch != null) savedLineMap[catalogMatch.id] else null
+            val subAmount = when {
+                exactAppLine != null -> Math.round(exactAppLine * 100.0) / 100.0
+                catalogMatch != null -> {
+                    val fallbackCost = (catalogMatch.hours * 90.5 + catalogMatch.materials) * itemQty
+                    Math.round(fallbackCost * 100.0) / 100.0
+                }
+                else -> Math.round((85.0 * itemQty) * 100.0) / 100.0
             }
 
-            val sub = if (catalogMatch != null) {
-                t(lang, "NEC code-compliant service & materials", "Servicio y materiales conforme al código NEC")
+            val subDesc = if (catalogMatch != null) {
+                t(lang, "NEC code-compliant service & UL materials", "Servicio y materiales UL conforme al código NEC")
             } else ""
 
             ParsedService(
                 title = displayTitle,
-                subtitle = sub,
+                subtitle = subDesc,
                 qty = itemQty,
-                logicalSubtotal = logicalSub
+                lineSubtotal = subAmount,
+                fromExactAppCalc = exactAppLine != null
             )
         }
 
-        val logicalSum = parsedServices.sumOf { it.logicalSubtotal }
         val result = mutableListOf<PdfLineItem>()
+        val sumOfLines = Math.round(parsedServices.sumOf { it.lineSubtotal } * 100.0) / 100.0
+        val hasExactLines = parsedServices.any { it.fromExactAppCalc }
 
-        if (logicalSum <= remainingForWork + 0.01) {
+        if (hasExactLines) {
+            // Preserve the EXACT unit prices and line totals shown in the QuoteScreen!
             parsedServices.forEach { p ->
-                val unitPrice = if (p.qty > 0.0) p.logicalSubtotal / p.qty else p.logicalSubtotal
+                val unitPrice = if (p.qty > 0.0) p.lineSubtotal / p.qty else p.lineSubtotal
                 result.add(
                     PdfLineItem(
                         index = result.size + 1,
@@ -561,35 +583,47 @@ object QuotePdf {
                         subtitle = p.subtitle,
                         qty = p.qty,
                         unitPrice = unitPrice,
-                        subtotal = p.logicalSubtotal
+                        subtotal = p.lineSubtotal
                     )
                 )
             }
-            val companyDiff = Math.round((remainingForWork - logicalSum) * 100.0) / 100.0
-            if (companyDiff > 0.01) {
+            val diff = Math.round((remainingForWork - sumOfLines) * 100.0) / 100.0
+            if (diff > 0.02) {
                 result.add(
                     PdfLineItem(
                         index = result.size + 1,
-                        title = t(lang, "Project Management, Overhead & Margin", "Gestión de Proyecto, Operación y Margen"),
-                        subtitle = t(lang, "Company labor overhead, permitting/coordination & service margin", "Operación de cuadrilla, coordinación/gestión y margen de compañía"),
+                        title = t(lang, "Minimum Service / Project Adjustment", "Ajuste de Servicio Mínimo / Proyecto"),
+                        subtitle = t(lang, "Minimum dispatch & coordination balance", "Balance por visita mínima y coordinación"),
                         qty = 1.0,
-                        unitPrice = companyDiff,
-                        subtotal = companyDiff
+                        unitPrice = diff,
+                        subtotal = diff
+                    )
+                )
+            } else if (diff < -0.02) {
+                result.add(
+                    PdfLineItem(
+                        index = result.size + 1,
+                        title = t(lang, "Direct Estimate Discount", "Descuento Directo Aplicado"),
+                        subtitle = t(lang, "Final price adjustment", "Ajuste sobre precio final"),
+                        qty = 1.0,
+                        unitPrice = diff,
+                        subtotal = diff
                     )
                 )
             }
         } else {
-            val scale = if (logicalSum > 0.0) remainingForWork / logicalSum else 1.0
+            // Legacy quotes saved before per-line serialization: distribute remainingForWork proportionally
+            val totalWeight = sumOfLines.coerceAtLeast(1.0)
             var acc = 0.0
             parsedServices.forEachIndexed { idx, p ->
-                val scaledSub = if (idx == parsedServices.lastIndex) {
+                val share = if (idx == parsedServices.lastIndex) {
                     Math.round((remainingForWork - acc) * 100.0) / 100.0
                 } else {
-                    val s = Math.round((p.logicalSubtotal * scale) * 100.0) / 100.0
+                    val s = Math.round((remainingForWork * (p.lineSubtotal / totalWeight)) * 100.0) / 100.0
                     acc += s
                     s
                 }
-                val unitPrice = if (p.qty > 0.0) scaledSub / p.qty else scaledSub
+                val unitPrice = if (p.qty > 0.0) share / p.qty else share
                 result.add(
                     PdfLineItem(
                         index = result.size + 1,
@@ -597,7 +631,7 @@ object QuotePdf {
                         subtitle = p.subtitle,
                         qty = p.qty,
                         unitPrice = unitPrice,
-                        subtotal = scaledSub
+                        subtotal = share
                     )
                 )
             }
