@@ -346,8 +346,11 @@ object QuotePdf {
         ny += 14f
 
         val termsList = mutableListOf<String>()
-        if (quote.observations.isNotBlank()) {
-            termsList.add("${t(languageCode, "Note", "Nota")}: ${quote.observations.trim()}")
+        val cleanObs = quote.observations
+            .replace(Regex("""\s*·?\s*\[Extra Materials:\s*\$[0-9,.]+\]"""), "")
+            .trim()
+        if (cleanObs.isNotBlank()) {
+            termsList.add("${t(languageCode, "Note", "Nota")}: $cleanObs")
         }
         termsList.add(t(languageCode, "• Estimate valid for 15 calendar days.", "• Validez de la cotización: 15 días calendario."))
         termsList.add(t(languageCode, "• Payment: 50% deposit / 50% upon completion.", "• Forma de pago: 50% anticipo / 50% al finalizar."))
