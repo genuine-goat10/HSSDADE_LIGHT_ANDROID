@@ -3115,6 +3115,8 @@ fun QuoteScreen(
     val materialTextInputs = remember { mutableStateMapOf<Int, String>() }
     val selectedAdjustments = remember { mutableStateMapOf<Int, Double>() }
     val adjustmentTextInputs = remember { mutableStateMapOf<Int, String>() }
+    val expandedServiceIds = remember { mutableStateListOf<Int>() }
+    var showPricingExtrasSection by remember { mutableStateOf(false) }
 
     var showCatalogSheet by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
@@ -3566,15 +3568,11 @@ fun QuoteScreen(
                 val totalUnits = selectedWithQty.sumOf { it.second }
                 Text(
                     if (selectedWithQty.isEmpty()) tr(lang, "Browse & Add Services (${ServiceCatalog.all.size})", "Buscar y agregar servicios (${ServiceCatalog.all.size})")
-                    else tr(lang, "${selectedWithQty.size} service(s) · $totalUnits unit(s)", "${selectedWithQty.size} servicio(s) · $totalUnits unidad(es)")
-                )
-            }
-
-            if (selectedWithQty.isNotEmpty()) {
+                    else tr(lang, "${selectedWithQty            if (selectedWithQty.isNotEmpty()) {
                 Card(Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(
-                            tr(lang, "Services, Quarter-Hours & Price Tuning", "Servicios, Cuartos de Hora y Ajuste de Precios"),
+                            tr(lang, "Included Services (${selectedWithQty.sumOf { it.second }})", "Servicios incluidos (${selectedWithQty.sumOf { it.second }})"),
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.Bold
                         )
@@ -3585,6 +3583,7 @@ fun QuoteScreen(
                             val matText = materialTextInputs[service.id] ?: unitMat.toString()
                             val adjVal = selectedAdjustments[service.id] ?: 0.0
                             val adjText = adjustmentTextInputs[service.id] ?: ""
+                            val isExpanded = expandedServiceIds.contains(service.id)
 
                             val lineBaseCost = ((unitHrs * itemQty * settings.hourlyOperatingCost) + (unitMat * itemQty)) * globalMultiplier
                             val lineFinalPrice = ((if (lineBaseCost > 0 && margin < 1) lineBaseCost / (1 - margin) else 0.0) + adjVal).coerceAtLeast(0.0)
@@ -3608,31 +3607,13 @@ fun QuoteScreen(
                                             fontWeight = FontWeight.SemiBold
                                         )
                                         Text(
-                                            text = "${"%.2f".format(Locale.US, unitHrs * itemQty)}h · Mat: ${money.format(unitMat * itemQty)} · ${tr(lang, "Line", "Línea")}: ${money.format(lineFinalPrice)}",
+                                            text = "${formatQuarterHoursLabel(unitHrs * itemQty)}h · ${money.format(lineFinalPrice)}",
                                             style = MaterialTheme.typography.bodySmall,
                                             color = MaterialTheme.colorScheme.secondary,
-                                            fontWeight = FontWeight.Medium
+                                            fontWeight = FontWeight.Bold
                                         )
                                     }
-                                    IconButton(
-                                        onClick = { updateServiceQuantityAndRefreshAi(service.id, 0) },
-                                        modifier = Modifier.size(30.dp)
-                                    ) {
-                                        Icon(Icons.Filled.Close, contentDescription = "Remove", modifier = Modifier.size(16.dp))
-                                    }
-                                }
-
-                                // Fila 1: Cantidad y Horas en cuartos (0.25h)
-                                Row(
-                                    Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                    ) {
-                                        Text(tr(lang, "Qty:", "Cant:"), style = MaterialTheme.typography.labelSmall)
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                                         FilledTonalIconButton(
                                             onClick = { updateServiceQuantityAndRefreshAi(service.id, itemQty - 1) },
                                             modifier = Modifier.size(28.dp)
@@ -3651,96 +3632,133 @@ fun QuoteScreen(
                                         ) {
                                             Icon(Icons.Filled.Add, contentDescription = "Increase", modifier = Modifier.size(14.dp))
                                         }
+                                        IconButton(
+                                            onClick = {
+                                                if (isExpanded) expandedServiceIds.remove(service.id)
+                                                else expandedServiceIds.add(service.id)
+                                            },
+                                            modifier = Modifier.size(28.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = if (isExpanded) Icons.Filled.ExpandLess else Icons.Filled.Tune,
+                                                contentDescription = "Tune hours & price",
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(17.dp)
+                                            )
+                                        }
+                                        IconButton(
+                                            onClick = {
+                                                expandedServiceIds.remove(service.id)
+                                                updateServiceQuantityAndRefreshAi(service.id, 0)
+                                            },
+                                            modifier = Modifier.size(28.dp)
+                                        ) {
+                                            Icon(Icons.Filled.Close, contentDescription = "Remove", modifier = Modifier.size(16.dp))
+                                        }
+                                    }
+                                }
+
+                                if (isExpanded) {
+                                    Row(
+                                        Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(tr(lang, "Hours (0.25h):", "Horas (0.25h):"), style = MaterialTheme.typography.labelSmall)
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            OutlinedButton(
+                                                onClick = {
+                                                    val nextH = stepQuarterHourValue(unitHrs, -0.25)
+                                                    selectedHours[service.id] = nextH
+                                                    hourTextInputs[service.id] = formatQuarterHoursLabel(nextH)
+                                                    servicesModifiedDuringEdit = true
+                                                },
+                                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
+                                                modifier = Modifier.height(30.dp)
+                                            ) {
+                                                Text("-0.25", style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                                            }
+                                            OutlinedTextField(
+                                                value = hrsText,
+                                                onValueChange = { raw ->
+                                                    val filtered = raw.filter { it.isDigit() || it == '.' }.take(5)
+                                                    hourTextInputs[service.id] = filtered
+                                                    val parsedHrs = filtered.toDoubleOrNull()
+                                                    if (parsedHrs != null && parsedHrs >= 0.0) {
+                                                        selectedHours[service.id] = parsedHrs
+                                                        servicesModifiedDuringEdit = true
+                                                    }
+                                                },
+                                                modifier = Modifier.width(58.dp),
+                                                textStyle = MaterialTheme.typography.bodySmall.copy(
+                                                    fontWeight = FontWeight.Bold,
+                                                    textAlign = TextAlign.Center
+                                                ),
+                                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                                singleLine = true
+                                            )
+                                            OutlinedButton(
+                                                onClick = {
+                                                    val nextH = stepQuarterHourValue(unitHrs, 0.25)
+                                                    selectedHours[service.id] = nextH
+                                                    hourTextInputs[service.id] = formatQuarterHoursLabel(nextH)
+                                                    servicesModifiedDuringEdit = true
+                                                },
+                                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
+                                                modifier = Modifier.height(30.dp)
+                                            ) {
+                                                Text("+0.25", style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                                            }
+                                        }
                                     }
 
                                     Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                        Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
-                                        Text(tr(lang, "Hrs:", "Hrs:"), style = MaterialTheme.typography.labelSmall)
-                                        OutlinedButton(
-                                            onClick = {
-                                                val nextH = stepQuarterHourValue(unitHrs, -0.25)
-                                                selectedHours[service.id] = nextH
-                                                hourTextInputs[service.id] = formatQuarterHoursLabel(nextH)
-                                                servicesModifiedDuringEdit = true
-                                            },
-                                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
-                                            modifier = Modifier.height(30.dp)
-                                        ) {
-                                            Text("-0.25", style = MaterialTheme.typography.labelSmall, maxLines = 1)
-                                        }
                                         OutlinedTextField(
-                                            value = hrsText,
+                                            value = matText,
                                             onValueChange = { raw ->
-                                                val filtered = raw.filter { it.isDigit() || it == '.' }.take(5)
-                                                hourTextInputs[service.id] = filtered
-                                                val parsedHrs = filtered.toDoubleOrNull()
-                                                if (parsedHrs != null && parsedHrs >= 0.0) {
-                                                    selectedHours[service.id] = parsedHrs
+                                                val filtered = raw.filter { it.isDigit() || it == '.' }.take(7)
+                                                materialTextInputs[service.id] = filtered
+                                                val parsedMat = filtered.toDoubleOrNull()
+                                                if (parsedMat != null && parsedMat >= 0.0) {
+                                                    selectedMaterials[service.id] = parsedMat
                                                     servicesModifiedDuringEdit = true
                                                 }
                                             },
-                                            modifier = Modifier.width(56.dp),
-                                            textStyle = MaterialTheme.typography.bodySmall.copy(
-                                                fontWeight = FontWeight.Bold,
-                                                textAlign = TextAlign.Center
-                                            ),
+                                            label = { Text(tr(lang, "Base Mat ($/u)", "Mat. Base ($/u)")) },
+                                            modifier = Modifier.weight(1f),
                                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                                             singleLine = true
                                         )
-                                        OutlinedButton(
-                                            onClick = {
-                                                val nextH = stepQuarterHourValue(unitHrs, 0.25)
-                                                selectedHours[service.id] = nextH
-                                                hourTextInputs[service.id] = formatQuarterHoursLabel(nextH)
+                                        OutlinedTextField(
+                                            value = adjText,
+                                            onValueChange = { raw ->
+                                                val filtered = raw.filter { it.isDigit() || it == '.' || it == '-' }.take(8)
+                                                adjustmentTextInputs[service.id] = filtered
+                                                val parsedAdj = filtered.toDoubleOrNull() ?: 0.0
+                                                selectedAdjustments[service.id] = parsedAdj
                                                 servicesModifiedDuringEdit = true
                                             },
-                                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
-                                            modifier = Modifier.height(30.dp)
-                                        ) {
-                                            Text("+0.25", style = MaterialTheme.typography.labelSmall, maxLines = 1)
-                                        }
+                                            label = { Text(tr(lang, "Price Adj / Disc ($)", "Ajuste / Desc. ($)")) },
+                                            placeholder = { Text("-25") },
+                                            modifier = Modifier.weight(1f),
+                                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                            singleLine = true
+                                        )
                                     }
                                 }
+                            }
+                        }
+                    }
+                }
+            }
 
-                                // Fila 2: Edición de Material Base ($) y Ajuste/Descuento Competitivo ($)
-                                Row(
-                                    Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    OutlinedTextField(
-                                        value = matText,
-                                        onValueChange = { raw ->
-                                            val filtered = raw.filter { it.isDigit() || it == '.' }.take(7)
-                                            materialTextInputs[service.id] = filtered
-                                            val parsedMat = filtered.toDoubleOrNull()
-                                            if (parsedMat != null && parsedMat >= 0.0) {
-                                                selectedMaterials[service.id] = parsedMat
-                                                servicesModifiedDuringEdit = true
-                                            }
-                                        },
-                                        label = { Text(tr(lang, "Base Mat ($/u)", "Mat. Base ($/u)")) },
-                                        modifier = Modifier.weight(1f),
-                                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                                        singleLine = true
-                                    )
-                                    OutlinedTextField(
-                                        value = adjText,
-                                        onValueChange = { raw ->
-                                            val filtered = raw.filter { it.isDigit() || it == '.' || it == '-' }.take(8)
-                                            adjustmentTextInputs[service.id] = filtered
-                                            val parsedAdj = filtered.toDoubleOrNull() ?: 0.0
-                                            selectedAdjustments[service.id] = parsedAdj
-                                            servicesModifiedDuringEdit = true
-                                        },
-                                        label = { Text(tr(lang, "Price Adj / Disc ($)", "Ajuste / Desc. ($)")) },
-                                        placeholder = { Text("-25") },
-                                        modifier = Modifier.weight(1f),
-                                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                        singleLine = true
-                                    )
-                                }
+                          }
                             }
                         }
                     }
@@ -3932,51 +3950,92 @@ fun QuoteScreen(
                 }
             }
 
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(
-                    value = qty,
-                    onValueChange = {
-                        qty = it
-                        servicesModifiedDuringEdit = true
-                    },
-                    label = { Text(tr(lang, "Global Multiplier", "Multiplicador global")) },
-                    modifier = Modifier.weight(1f),
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                    singleLine = true
-                )
-                OutlinedTextField(
-                    value = extraMaterials,
-                    onValueChange = {
-                        extraMaterials = it
-                        servicesModifiedDuringEdit = true
-                    },
-                    label = { Text(tr(lang, "Extra Materials $", "Material extra $")) },
-                    modifier = Modifier.weight(1f),
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                    singleLine = true
-                )
-            }
-
-            if (editingQuote != null) {
-                OutlinedTextField(
-                    value = customTotalOverride,
-                    onValueChange = {
-                        customTotalOverride = it.filter { c -> c.isDigit() || c == '.' }
-                        servicesModifiedDuringEdit = false
-                    },
-                    label = { Text(tr(lang, "Final Price Override ($)", "Precio final editable ($)")) },
-                    trailingIcon = {
-                        TextButton(onClick = {
-                            servicesModifiedDuringEdit = true
-                            customTotalOverride = "%.2f".format(Locale.US, calculatedTotal)
-                        }) {
-                            Text(tr(lang, "Recalc", "Recalcular"))
+            Card(
+                Modifier.fillMaxWidth(),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
+            ) {
+                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .clickable { showPricingExtrasSection = !showPricingExtrasSection },
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                tr(lang, "Multiplier, Extra Materials & Price", "Multiplicador, Material Extra y Precio"),
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold
+                            )
+                            val activeSummary = buildList {
+                                if (globalMultiplier != 1.0) add("x$qty")
+                                if (additionalMaterials > 0.0) add("${tr(lang, "Extra Mat", "Mat. extra")}: ${money.format(additionalMaterials)}")
+                                if (editingQuote != null) add(tr(lang, "Custom price ready", "Precio editable listo"))
+                            }.joinToString(" · ")
+                            if (activeSummary.isNotBlank()) {
+                                Text(
+                                    text = activeSummary,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.secondary
+                                )
+                            }
                         }
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                    singleLine = true
-                )
+                        Icon(
+                            imageVector = if (showPricingExtrasSection) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                            contentDescription = "Expand pricing options"
+                        )
+                    }
+
+                    if (showPricingExtrasSection) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedTextField(
+                                value = qty,
+                                onValueChange = {
+                                    qty = it
+                                    servicesModifiedDuringEdit = true
+                                },
+                                label = { Text(tr(lang, "Multiplier", "Multiplicador")) },
+                                modifier = Modifier.weight(1f),
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                singleLine = true
+                            )
+                            OutlinedTextField(
+                                value = extraMaterials,
+                                onValueChange = {
+                                    extraMaterials = it
+                                    servicesModifiedDuringEdit = true
+                                },
+                                label = { Text(tr(lang, "Extra Materials $", "Material extra $")) },
+                                modifier = Modifier.weight(1f),
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                singleLine = true
+                            )
+                        }
+
+                        if (editingQuote != null) {
+                            OutlinedTextField(
+                                value = customTotalOverride,
+                                onValueChange = {
+                                    customTotalOverride = it.filter { c -> c.isDigit() || c == '.' }
+                                    servicesModifiedDuringEdit = false
+                                },
+                                label = { Text(tr(lang, "Final Price Override ($)", "Precio final editable ($)")) },
+                                trailingIcon = {
+                                    TextButton(onClick = {
+                                        servicesModifiedDuringEdit = true
+                                        customTotalOverride = "%.2f".format(Locale.US, calculatedTotal)
+                                    }) {
+                                        Text(tr(lang, "Recalc", "Recalcular"))
+                                    }
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                singleLine = true
+                            )
+                        }
+                    }
+                }
             }
 
             Card(Modifier.fillMaxWidth()) {
