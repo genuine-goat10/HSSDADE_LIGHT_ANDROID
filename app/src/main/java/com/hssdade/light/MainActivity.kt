@@ -192,10 +192,27 @@ fun extractTaxOrPermitsFromObservations(observations: String): Double {
         ?.toDoubleOrNull() ?: 0.0
 }
 
+fun extractLineItemsMapFromObservations(observations: String): Map<Int, List<Double>> {
+    val match = Regex("""\[LineItems:\s*([^\]]+)\]""").find(observations) ?: return emptyMap()
+    val result = mutableMapOf<Int, List<Double>>()
+    match.groupValues[1].split("|").forEach { entry ->
+        val kv = entry.trim().split("=")
+        if (kv.size == 2) {
+            val id = kv[0].toIntOrNull()
+            val nums = kv[1].split(":").mapNotNull { it.toDoubleOrNull() }
+            if (id != null && nums.size >= 5) {
+                result[id] = nums
+            }
+        }
+    }
+    return result
+}
+
 fun stripFinancialTags(observations: String): String {
     return observations
         .replace(Regex("""\s*·?\s*\[Extra Materials:\s*\$[0-9,.]+\]"""), "")
         .replace(Regex("""\s*·?\s*\[Tax/Permits:\s*\$[0-9,.]+\]"""), "")
+        .replace(Regex("""\s*·?\s*\[LineItems:\s*[^\]]+\]"""), "")
         .trim()
 }
 
@@ -3157,6 +3174,7 @@ fun QuoteScreen(
             descEn = editingQuote.descriptionEn
             val existingExtraMat = extractExtraMaterialsFromObservations(editingQuote.observations)
             val existingTaxPermit = extractTaxOrPermitsFromObservations(editingQuote.observations)
+            val existingLineItems = extractLineItemsMapFromObservations(editingQuote.observations)
             notes = stripFinancialTags(editingQuote.observations)
             qty = if (editingQuote.quantity % 1.0 == 0.0) {
                 editingQuote.quantity.toInt().toString()
@@ -3196,13 +3214,19 @@ fun QuoteScreen(
                     }
                 }
                 if (matchedSvc != null) {
+                    val savedVals = existingLineItems[matchedSvc.id]
+                    val restoredHrs = savedVals?.getOrNull(1) ?: matchedSvc.hours
+                    val restoredMat = savedVals?.getOrNull(2) ?: matchedSvc.materials
+                    val restoredAdj = savedVals?.getOrNull(3) ?: 0.0
                     selectedQuantities[matchedSvc.id] = parsedCount
-                    selectedHours[matchedSvc.id] = matchedSvc.hours
-                    hourTextInputs[matchedSvc.id] = formatQuarterHoursLabel(matchedSvc.hours)
-                    selectedMaterials[matchedSvc.id] = matchedSvc.materials
-                    materialTextInputs[matchedSvc.id] = matchedSvc.materials.toString()
-                    selectedAdjustments[matchedSvc.id] = 0.0
-                    adjustmentTextInputs[matchedSvc.id] = ""
+                    selectedHours[matchedSvc.id] = restoredHrs
+                    hourTextInputs[matchedSvc.id] = formatQuarterHoursLabel(restoredHrs)
+                    selectedMaterials[matchedSvc.id] = restoredMat
+                    materialTextInputs[matchedSvc.id] = "%.2f".format(Locale.US, restoredMat).trimEnd('0').trimEnd('.')
+                    selectedAdjustments[matchedSvc.id] = restoredAdj
+                    adjustmentTextInputs[matchedSvc.id] = if (restoredAdj != 0.0) {
+                        "%.2f".format(Locale.US, restoredAdj).trimEnd('0').trimEnd('.')
+                    } else ""
                 }
             }
 
@@ -3614,6 +3638,7 @@ fun QuoteScreen(
 
                             val lineBaseCost = ((unitHrs * itemQty * settings.hourlyOperatingCost) + (unitMat * itemQty)) * globalMultiplier
                             val lineFinalPrice = ((if (lineBaseCost > 0 && margin < 1) lineBaseCost / (1 - margin) else 0.0) + adjVal).coerceAtLeast(0.0)
+                            val lineUnitPrice = if (itemQty > 0) lineFinalPrice / itemQty else lineFinalPrice
 
                             Column(
                                 modifier = Modifier
@@ -3634,7 +3659,7 @@ fun QuoteScreen(
                                             fontWeight = FontWeight.SemiBold
                                         )
                                         Text(
-                                            text = "${formatQuarterHoursLabel(unitHrs * itemQty)}h · ${money.format(lineFinalPrice)}",
+                                            text = "${formatQuarterHoursLabel(unitHrs * itemQty)}h · ${money.format(lineUnitPrice)}/u · Total: ${money.format(lineFinalPrice)}",
                                             style = MaterialTheme.typography.bodySmall,
                                             color = MaterialTheme.colorScheme.secondary,
                                             fontWeight = FontWeight.Bold
@@ -4129,6 +4154,17 @@ fun QuoteScreen(
                         }
                         if (taxOrPermitAmount > 0.0) {
                             obsParts.add("[Tax/Permits: ${money.format(taxOrPermitAmount)}]")
+                        }
+                        if (selectedWithQty.isNotEmpty()) {
+                            val lineSerialized = selectedWithQty.joinToString("|") { (svc, count) ->
+                                val uHrs = selectedHours[svc.id] ?: svc.hours
+                                val uMat = selectedMaterials[svc.id] ?: svc.materials
+                                val uAdj = selectedAdjustments[svc.id] ?: 0.0
+                                val bCost = ((uHrs * count * settings.hourlyOperatingCost) + (uMat * count)) * globalMultiplier
+                                val fLine = ((if (bCost > 0 && margin < 1) bCost / (1 - margin) else 0.0) + uAdj).coerceAtLeast(0.0)
+                                "${svc.id}=$count:${"%.4f".format(Locale.US, uHrs)}:${"%.2f".format(Locale.US, uMat)}:${"%.2f".format(Locale.US, uAdj)}:${"%.2f".format(Locale.US, fLine)}"
+                            }
+                            obsParts.add("[LineItems: $lineSerialized]")
                         }
                         val savedObservations = obsParts.joinToString(" · ")
 
