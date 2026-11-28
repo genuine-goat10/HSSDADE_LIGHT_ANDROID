@@ -2,7 +2,6 @@ package com.hssdade.light
 
 import android.Manifest
 import android.app.Activity
-import androidx.core.view.WindowCompat
 import android.annotation.SuppressLint
 import android.app.DatePickerDialog
 import android.app.TimePickerDialog
@@ -65,6 +64,7 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -80,6 +80,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
+import androidx.core.view.WindowCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -173,6 +174,20 @@ fun formatQuarterHoursLabel(hours: Double): String {
     val rounded = (hours * 100.0).roundToInt() / 100.0
     return if (rounded % 1.0 == 0.0) rounded.toInt().toString()
     else "%.2f".format(Locale.US, rounded).trimEnd('0').trimEnd('.')
+}
+
+fun extractExtraMaterialsFromObservations(observations: String): Double {
+    return Regex("""\[Extra Materials:\s*\$([0-9,.]+)\]""")
+        .find(observations)
+        ?.groupValues?.get(1)
+        ?.replace(",", "")
+        ?.toDoubleOrNull() ?: 0.0
+}
+
+fun stripExtraMaterialsTag(observations: String): String {
+    return observations
+        .replace(Regex("""\s*·?\s*\[Extra Materials:\s*\$[0-9,.]+\]"""), "")
+        .trim()
 }
 
 fun formatUsPhoneInput(raw: String): String {
@@ -458,7 +473,7 @@ fun ApexBidApp(
     var settings by remember { mutableStateOf(EstimateSettings.load(context)) }
     val lang = settings.languageCode
     val useDarkTheme = isDarkThemeActive(settings.themeMode)
-    val view = androidx.compose.ui.platform.LocalView.current
+    val view = LocalView.current
     if (!view.isInEditMode) {
         SideEffect {
             val window = (view.context as Activity).window
@@ -971,8 +986,9 @@ private fun buildSmartDescriptions(
 
         val detailBlockEn = if (technicalDetailsEn.isNotEmpty()) "\n" + technicalDetailsEn.joinToString(" ") else ""
         val detailBlockEs = if (technicalDetailsEs.isNotEmpty()) "\n" + technicalDetailsEs.joinToString(" ") else ""
-        val noteEn = if (notes.isNotBlank()) "\nJob Note: ${notes.trim()}." else ""
-        val noteEs = if (notes.isNotBlank()) "\nNota técnica: ${notes.trim()}." else ""
+        val cleanNotes = stripExtraMaterialsTag(notes)
+        val noteEn = if (cleanNotes.isNotBlank()) "\nJob Note: $cleanNotes." else ""
+        val noteEs = if (cleanNotes.isNotBlank()) "\nNota técnica: $cleanNotes." else ""
 
         val fullEn = "General Scope of Electrical Work:\n" +
             "Supply of UL-listed electrical materials and professional installation/service for:\n$enItems$detailBlockEn\n" +
@@ -2211,7 +2227,7 @@ fun AppointmentFormDialog(
     var notes by remember { mutableStateOf(existingAppointment?.notes ?: initialParsed?.notes.orEmpty()) }
     var durationHoursStr by remember {
         val initialMins = existingAppointment?.durationMinutes ?: 60
-        val hrsText = if (initialMins % 60 == 0) "${initialMins / 60}" else "%.1f".format(Locale.US, initialMins / 60.0)
+        val hrsText = if (initialMins % 60 == 0) "${initialMins / 60}" else "%.2f".format(Locale.US, initialMins / 60.0).trimEnd('0').trimEnd('.')
         mutableStateOf(hrsText)
     }
     var alsoSaveClient by remember { mutableStateOf(!isEditing) }
@@ -3095,6 +3111,10 @@ fun QuoteScreen(
     val selectedQuantities = remember { mutableStateMapOf<Int, Int>() }
     val selectedHours = remember { mutableStateMapOf<Int, Double>() }
     val hourTextInputs = remember { mutableStateMapOf<Int, String>() }
+    val selectedMaterials = remember { mutableStateMapOf<Int, Double>() }
+    val materialTextInputs = remember { mutableStateMapOf<Int, String>() }
+    val selectedAdjustments = remember { mutableStateMapOf<Int, Double>() }
+    val adjustmentTextInputs = remember { mutableStateMapOf<Int, String>() }
 
     var showCatalogSheet by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
@@ -3119,19 +3139,29 @@ fun QuoteScreen(
             clientAddress = editingQuote.clientAddress
             descEs = editingQuote.descriptionEs
             descEn = editingQuote.descriptionEn
-            notes = editingQuote.observations
+            val existingExtraMat = extractExtraMaterialsFromObservations(editingQuote.observations)
+            notes = stripExtraMaterialsTag(editingQuote.observations)
             qty = if (editingQuote.quantity % 1.0 == 0.0) {
                 editingQuote.quantity.toInt().toString()
             } else {
                 editingQuote.quantity.toString()
             }
-            extraMaterials = "0"
+            extraMaterials = if (existingExtraMat > 0.0) {
+                "%.2f".format(Locale.US, existingExtraMat).trimEnd('0').trimEnd('.')
+            } else {
+                "0"
+            }
             customTotalOverride = "%.2f".format(Locale.US, editingQuote.total)
             servicesModifiedDuringEdit = false
 
             selectedQuantities.clear()
             selectedHours.clear()
             hourTextInputs.clear()
+            selectedMaterials.clear()
+            materialTextInputs.clear()
+            selectedAdjustments.clear()
+            adjustmentTextInputs.clear()
+
             editingQuote.serviceName.split(" / ").forEach { part ->
                 val qtyMatch = Regex("""^\(x(\d+)\)\s*(.+)$""").find(part.trim())
                 val parsedCount = qtyMatch?.groupValues?.get(1)?.toIntOrNull() ?: 1
@@ -3146,7 +3176,11 @@ fun QuoteScreen(
                 if (matchedSvc != null) {
                     selectedQuantities[matchedSvc.id] = parsedCount
                     selectedHours[matchedSvc.id] = matchedSvc.hours
-                    hourTextInputs[matchedSvc.id] = matchedSvc.hours.toString()
+                    hourTextInputs[matchedSvc.id] = formatQuarterHoursLabel(matchedSvc.hours)
+                    selectedMaterials[matchedSvc.id] = matchedSvc.materials
+                    materialTextInputs[matchedSvc.id] = matchedSvc.materials.toString()
+                    selectedAdjustments[matchedSvc.id] = 0.0
+                    adjustmentTextInputs[matchedSvc.id] = ""
                 }
             }
 
@@ -3162,6 +3196,10 @@ fun QuoteScreen(
             selectedQuantities.clear()
             selectedHours.clear()
             hourTextInputs.clear()
+            selectedMaterials.clear()
+            materialTextInputs.clear()
+            selectedAdjustments.clear()
+            adjustmentTextInputs.clear()
             descEs = ""
             descEn = ""
             notes = ""
@@ -3240,14 +3278,22 @@ fun QuoteScreen(
         val unitHours = selectedHours[svc.id] ?: svc.hours
         unitHours * count
     }
-    val materials = selectedWithQty.sumOf { (svc, count) -> svc.materials * count } + additionalMaterials
+    val baseServicesMaterials = selectedWithQty.sumOf { (svc, count) ->
+        val unitMat = selectedMaterials[svc.id] ?: svc.materials
+        unitMat * count
+    }
+    val totalServiceAdjustments = selectedWithQty.sumOf { (svc, _) ->
+        selectedAdjustments[svc.id] ?: 0.0
+    }
+    val materials = baseServicesMaterials + additionalMaterials
     val cost = (laborHours * settings.hourlyOperatingCost + materials) * globalMultiplier
     val margin = settings.marginPercent / 100.0
-    val rawTotal = if (cost > 0 && margin < 1) cost / (1 - margin) else 0.0
-    val calculatedTotal = if (settings.applyMinimumVisit && rawTotal > 0 && rawTotal < settings.minimumVisit) {
+    val rawTotal = (if (cost > 0 && margin < 1) cost / (1 - margin) else 0.0) + totalServiceAdjustments
+    val safeRawTotal = rawTotal.coerceAtLeast(0.0)
+    val calculatedTotal = if (settings.applyMinimumVisit && safeRawTotal > 0 && safeRawTotal < settings.minimumVisit) {
         settings.minimumVisit
     } else {
-        rawTotal
+        safeRawTotal
     }
 
     val total = if (editingQuote != null && !servicesModifiedDuringEdit) {
@@ -3272,12 +3318,26 @@ fun QuoteScreen(
             selectedQuantities.remove(serviceId)
             selectedHours.remove(serviceId)
             hourTextInputs.remove(serviceId)
+            selectedMaterials.remove(serviceId)
+            materialTextInputs.remove(serviceId)
+            selectedAdjustments.remove(serviceId)
+            adjustmentTextInputs.remove(serviceId)
         } else {
             selectedQuantities[serviceId] = newCount.coerceAtMost(99)
+            val svcObj = ServiceCatalog.all.find { it.id == serviceId }
             if (!selectedHours.containsKey(serviceId)) {
-                val defaultHrs = ServiceCatalog.all.find { it.id == serviceId }?.hours ?: 1.0
+                val defaultHrs = svcObj?.hours ?: 1.0
                 selectedHours[serviceId] = defaultHrs
-                hourTextInputs[serviceId] = defaultHrs.toString()
+                hourTextInputs[serviceId] = formatQuarterHoursLabel(defaultHrs)
+            }
+            if (!selectedMaterials.containsKey(serviceId)) {
+                val defaultMat = svcObj?.materials ?: 0.0
+                selectedMaterials[serviceId] = defaultMat
+                materialTextInputs[serviceId] = defaultMat.toString()
+            }
+            if (!selectedAdjustments.containsKey(serviceId)) {
+                selectedAdjustments[serviceId] = 0.0
+                adjustmentTextInputs[serviceId] = ""
             }
         }
         val updatedSelection = ServiceCatalog.all.mapNotNull { svc ->
@@ -3514,13 +3574,21 @@ fun QuoteScreen(
                 Card(Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(
-                            tr(lang, "Included Services, Quantities & Hours", "Servicios incluidos, cantidades y horas"),
+                            tr(lang, "Services, Quarter-Hours & Price Tuning", "Servicios, Cuartos de Hora y Ajuste de Precios"),
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.Bold
                         )
                         selectedWithQty.forEach { (service, itemQty) ->
                             val unitHrs = selectedHours[service.id] ?: service.hours
-                            val hrsText = hourTextInputs[service.id] ?: unitHrs.toString()
+                            val hrsText = hourTextInputs[service.id] ?: formatQuarterHoursLabel(unitHrs)
+                            val unitMat = selectedMaterials[service.id] ?: service.materials
+                            val matText = materialTextInputs[service.id] ?: unitMat.toString()
+                            val adjVal = selectedAdjustments[service.id] ?: 0.0
+                            val adjText = adjustmentTextInputs[service.id] ?: ""
+
+                            val lineBaseCost = ((unitHrs * itemQty * settings.hourlyOperatingCost) + (unitMat * itemQty)) * globalMultiplier
+                            val lineFinalPrice = ((if (lineBaseCost > 0 && margin < 1) lineBaseCost / (1 - margin) else 0.0) + adjVal).coerceAtLeast(0.0)
+
                             Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -3540,9 +3608,10 @@ fun QuoteScreen(
                                             fontWeight = FontWeight.SemiBold
                                         )
                                         Text(
-                                            text = "Total: ${"%.2f".format(Locale.US, unitHrs * itemQty)}h · Mat: ${money.format(service.materials * itemQty)}",
+                                            text = "${"%.2f".format(Locale.US, unitHrs * itemQty)}h · Mat: ${money.format(unitMat * itemQty)} · ${tr(lang, "Line", "Línea")}: ${money.format(lineFinalPrice)}",
                                             style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.secondary
+                                            color = MaterialTheme.colorScheme.secondary,
+                                            fontWeight = FontWeight.Medium
                                         )
                                     }
                                     IconButton(
@@ -3552,6 +3621,8 @@ fun QuoteScreen(
                                         Icon(Icons.Filled.Close, contentDescription = "Remove", modifier = Modifier.size(16.dp))
                                     }
                                 }
+
+                                // Fila 1: Cantidad y Horas en cuartos (0.25h)
                                 Row(
                                     Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -3564,31 +3635,21 @@ fun QuoteScreen(
                                         Text(tr(lang, "Qty:", "Cant:"), style = MaterialTheme.typography.labelSmall)
                                         FilledTonalIconButton(
                                             onClick = { updateServiceQuantityAndRefreshAi(service.id, itemQty - 1) },
-                                            modifier = Modifier.size(30.dp)
+                                            modifier = Modifier.size(28.dp)
                                         ) {
-                                            Icon(Icons.Filled.Remove, contentDescription = "Decrease", modifier = Modifier.size(15.dp))
+                                            Icon(Icons.Filled.Remove, contentDescription = "Decrease", modifier = Modifier.size(14.dp))
                                         }
-                                        OutlinedTextField(
-                                            value = itemQty.toString(),
-                                            onValueChange = { raw ->
-                                                val parsed = raw.filter { it.isDigit() }.take(2).toIntOrNull()
-                                                if (parsed != null && parsed > 0) {
-                                                    updateServiceQuantityAndRefreshAi(service.id, parsed)
-                                                }
-                                            },
-                                            modifier = Modifier.width(50.dp),
-                                            textStyle = MaterialTheme.typography.bodySmall.copy(
-                                                fontWeight = FontWeight.Bold,
-                                                textAlign = TextAlign.Center
-                                            ),
-                                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                            singleLine = true
+                                        Text(
+                                            text = "$itemQty",
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            fontWeight = FontWeight.Bold,
+                                            modifier = Modifier.padding(horizontal = 4.dp)
                                         )
                                         FilledTonalIconButton(
                                             onClick = { updateServiceQuantityAndRefreshAi(service.id, itemQty + 1) },
-                                            modifier = Modifier.size(30.dp)
+                                            modifier = Modifier.size(28.dp)
                                         ) {
-                                            Icon(Icons.Filled.Add, contentDescription = "Increase", modifier = Modifier.size(15.dp))
+                                            Icon(Icons.Filled.Add, contentDescription = "Increase", modifier = Modifier.size(14.dp))
                                         }
                                     }
 
@@ -3641,6 +3702,44 @@ fun QuoteScreen(
                                             Text("+0.25", style = MaterialTheme.typography.labelSmall, maxLines = 1)
                                         }
                                     }
+                                }
+
+                                // Fila 2: Edición de Material Base ($) y Ajuste/Descuento Competitivo ($)
+                                Row(
+                                    Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    OutlinedTextField(
+                                        value = matText,
+                                        onValueChange = { raw ->
+                                            val filtered = raw.filter { it.isDigit() || it == '.' }.take(7)
+                                            materialTextInputs[service.id] = filtered
+                                            val parsedMat = filtered.toDoubleOrNull()
+                                            if (parsedMat != null && parsedMat >= 0.0) {
+                                                selectedMaterials[service.id] = parsedMat
+                                                servicesModifiedDuringEdit = true
+                                            }
+                                        },
+                                        label = { Text(tr(lang, "Base Mat ($/u)", "Mat. Base ($/u)")) },
+                                        modifier = Modifier.weight(1f),
+                                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                        singleLine = true
+                                    )
+                                    OutlinedTextField(
+                                        value = adjText,
+                                        onValueChange = { raw ->
+                                            val filtered = raw.filter { it.isDigit() || it == '.' || it == '-' }.take(8)
+                                            adjustmentTextInputs[service.id] = filtered
+                                            val parsedAdj = filtered.toDoubleOrNull() ?: 0.0
+                                            selectedAdjustments[service.id] = parsedAdj
+                                            servicesModifiedDuringEdit = true
+                                        },
+                                        label = { Text(tr(lang, "Price Adj / Disc ($)", "Ajuste / Desc. ($)")) },
+                                        placeholder = { Text("-25") },
+                                        modifier = Modifier.weight(1f),
+                                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                        singleLine = true
+                                    )
                                 }
                             }
                         }
@@ -3886,13 +3985,13 @@ fun QuoteScreen(
                     Text("${tr(lang, "Estimated Hours", "Horas estimadas")}: ${"%.2f".format(Locale.US, laborHours * globalMultiplier)}")
                     Text("${tr(lang, "Base + Extra Materials", "Materiales base + adicionales")}: ${money.format(materials * globalMultiplier)}")
                     if (additionalMaterials > 0.0) {
-    Text(
-        "${tr(lang, "Extra Materials Included", "Material extra incluido")}: ${money.format(additionalMaterials * globalMultiplier)}",
-        style = MaterialTheme.typography.bodySmall,
-        fontWeight = FontWeight.SemiBold,
-        color = MaterialTheme.colorScheme.secondary
-    )
-}
+                        Text(
+                            text = "${tr(lang, "Extra Materials (Itemized on Invoice/PDF)", "Material Extra (Desglosado en Factura/PDF)")}: ${money.format(additionalMaterials * globalMultiplier)}",
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.secondary
+                        )
+                    }
                     Text("TOTAL", style = MaterialTheme.typography.labelLarge)
                     Text(money.format(total), style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
                     Text(
@@ -3920,6 +4019,13 @@ fun QuoteScreen(
                         val (autoEs, autoEn) = buildSmartDescriptions(selectedWithQty, descEs, descEn, notes)
                         val finalEs = descEs.ifBlank { autoEs.ifBlank { serviceNamesEs } }
                         val finalEn = descEn.ifBlank { autoEn.ifBlank { serviceNamesEn } }
+                        val cleanNotes = stripExtraMaterialsTag(notes)
+                        val savedObservations = if (additionalMaterials > 0.0) {
+                            val tag = "[Extra Materials: ${money.format(additionalMaterials * globalMultiplier)}]"
+                            if (cleanNotes.isBlank()) tag else "$cleanNotes · $tag"
+                        } else {
+                            cleanNotes
+                        }
 
                         val quoteToSave = if (editingQuote != null) {
                             editingQuote.copy(
@@ -3930,10 +4036,7 @@ fun QuoteScreen(
                                 serviceName = names,
                                 descriptionEs = finalEs,
                                 descriptionEn = finalEn,
-                                observations = if (additionalMaterials > 0.0) {
-    val tag = "[Extra Materials: ${money.format(additionalMaterials * globalMultiplier)}]"
-    if (notes.isBlank()) tag else "${notes.trim()} · $tag"
-} else notes.trim(),
+                                observations = savedObservations,
                                 quantity = globalMultiplier,
                                 total = total,
                                 photoUris = attachedPhotos.joinToString("|")
@@ -3947,10 +4050,7 @@ fun QuoteScreen(
                                 serviceName = names,
                                 descriptionEs = finalEs,
                                 descriptionEn = finalEn,
-                                observations = if (additionalMaterials > 0.0) {
-    val tag = "[Extra Materials: ${money.format(additionalMaterials * globalMultiplier)}]"
-    if (notes.isBlank()) tag else "${notes.trim()} · $tag"
-} else notes.trim(),
+                                observations = savedObservations,
                                 quantity = globalMultiplier,
                                 total = total,
                                 status = "Pendiente",
@@ -4009,6 +4109,7 @@ fun HistoryScreen(
     val money = NumberFormat.getCurrencyInstance(Locale.US)
     val dateFmt = remember { SimpleDateFormat("MM/dd/yyyy", Locale.US) }
     var signingQuote by remember { mutableStateOf<QuoteEntity?>(null) }
+    var previewQuote by remember { mutableStateOf<QuoteEntity?>(null) }
     var convertExpanded by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
     var statusFilter by remember { mutableStateOf("ALL") }
@@ -4035,6 +4136,35 @@ fun HistoryScreen(
             }
             matchesStatus && matchesSearch
         }
+    }
+
+    if (previewQuote != null) {
+        QuotePreviewDialog(
+            lang = lang,
+            quote = previewQuote!!,
+            onDismiss = { previewQuote = null },
+            onEdit = {
+                val target = previewQuote!!
+                previewQuote = null
+                onEditQuote(target)
+            },
+            onApprove = {
+                val target = previewQuote!!
+                onUpdateQuote(target.copy(status = "Aprobada"))
+                previewQuote = null
+            },
+            onConvertToInvoice = {
+                val target = previewQuote!!
+                onUpdateQuote(target.copy(status = "Facturada"))
+                previewQuote = null
+                Toast.makeText(context, tr(lang, "Converted to Invoice", "Convertida a Factura"), Toast.LENGTH_SHORT).show()
+            },
+            onExportPdf = {
+                val target = previewQuote!!
+                previewQuote = null
+                onExportPdf(target, "share")
+            }
+        )
     }
 
     if (signingQuote != null) {
@@ -4168,9 +4298,13 @@ fun HistoryScreen(
                 items(displayedQuotes, key = { it.id }) { q ->
                     val photoCount = q.photoUris.split("|").count { it.isNotBlank() }
                     val isLockedInvoice = q.status == "Facturada"
+                    val extraMatVal = extractExtraMaterialsFromObservations(q.observations)
+                    val cleanObs = stripExtraMaterialsTag(q.observations)
 
                     Card(
-                        Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { previewQuote = q },
                         colors = if (isLockedInvoice) {
                             CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
                         } else {
@@ -4196,12 +4330,23 @@ fun HistoryScreen(
                                         }
                                     }
                                 }
-                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                                     Column(horizontalAlignment = Alignment.End) {
                                         Text(dateFmt.format(Date(q.createdAt)), style = MaterialTheme.typography.bodySmall)
                                         if (photoCount > 0) {
                                             Text("📷 $photoCount photo(s)", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.secondary)
                                         }
+                                    }
+                                    IconButton(
+                                        onClick = { previewQuote = q },
+                                        modifier = Modifier.size(32.dp)
+                                    ) {
+                                        Icon(
+                                            Icons.Filled.Visibility,
+                                            contentDescription = tr(lang, "Preview", "Vista previa"),
+                                            tint = MaterialTheme.colorScheme.secondary,
+                                            modifier = Modifier.size(18.dp)
+                                        )
                                     }
                                     if (!isLockedInvoice) {
                                         IconButton(
@@ -4265,26 +4410,49 @@ fun HistoryScreen(
                             }
 
                             Text(q.serviceName, style = MaterialTheme.typography.bodyMedium)
+
+                            if (extraMatVal > 0.0) {
+                                Text(
+                                    text = "${tr(lang, "Extra Materials Included", "Material extra incluido")}: ${money.format(extraMatVal)}",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.secondary
+                                )
+                            }
+
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                                 Text(money.format(q.total), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
-                                if (!isLockedInvoice || q.signatureData.isBlank()) {
-                                    OutlinedButton(onClick = { signingQuote = q }) {
-                                        Icon(Icons.Filled.Draw, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    OutlinedButton(
+                                        onClick = { previewQuote = q },
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                                    ) {
+                                        Icon(Icons.Filled.Visibility, contentDescription = null, modifier = Modifier.size(16.dp))
                                         Spacer(Modifier.width(4.dp))
-                                        Text(if (q.signatureData.isNotBlank()) tr(lang, "Signed ✓", "Firmada ✓") else tr(lang, "Sign", "Firmar"))
+                                        Text(tr(lang, "Preview", "Vista previa"), maxLines = 1)
                                     }
-                                } else {
-                                    Text(
-                                        tr(lang, "Signed ✓", "Firmada ✓"),
-                                        style = MaterialTheme.typography.labelMedium,
-                                        fontWeight = FontWeight.Bold,
-                                        color = MaterialTheme.colorScheme.secondary
-                                    )
+                                    if (!isLockedInvoice || q.signatureData.isBlank()) {
+                                        OutlinedButton(
+                                            onClick = { signingQuote = q },
+                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                                        ) {
+                                            Icon(Icons.Filled.Draw, contentDescription = null, modifier = Modifier.size(16.dp))
+                                            Spacer(Modifier.width(4.dp))
+                                            Text(if (q.signatureData.isNotBlank()) tr(lang, "Signed ✓", "Firmada ✓") else tr(lang, "Sign", "Firmar"), maxLines = 1)
+                                        }
+                                    } else {
+                                        Text(
+                                            tr(lang, "Signed ✓", "Firmada ✓"),
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.secondary
+                                        )
+                                    }
                                 }
                             }
 
-                            if (q.observations.isNotBlank()) {
-                                Text(q.observations, style = MaterialTheme.typography.bodySmall)
+                            if (cleanObs.isNotBlank()) {
+                                Text(cleanObs, style = MaterialTheme.typography.bodySmall)
                             }
 
                             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -4322,6 +4490,152 @@ fun HistoryScreen(
             }
         }
     }
+}
+
+@Composable
+fun QuotePreviewDialog(
+    lang: String,
+    quote: QuoteEntity,
+    onDismiss: () -> Unit,
+    onEdit: () -> Unit,
+    onApprove: () -> Unit,
+    onConvertToInvoice: () -> Unit,
+    onExportPdf: () -> Unit
+) {
+    val money = remember { NumberFormat.getCurrencyInstance(Locale.US) }
+    val dateFmt = remember { SimpleDateFormat("MM/dd/yyyy", Locale.US) }
+    val isInvoice = quote.status == "Facturada"
+    val extraMat = extractExtraMaterialsFromObservations(quote.observations)
+    val cleanObs = stripExtraMaterialsTag(quote.observations)
+    val activeDesc = if (lang == "es") {
+        quote.descriptionEs.ifBlank { quote.descriptionEn }
+    } else {
+        quote.descriptionEn.ifBlank { quote.descriptionEs }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "${if (isInvoice) tr(lang, "Invoice", "Factura") else tr(lang, "Estimate", "Cotización")} #${quote.id.toString().padStart(4, '0')}",
+                    fontWeight = FontWeight.Bold
+                )
+                Surface(
+                    color = MaterialTheme.colorScheme.secondaryContainer,
+                    shape = RoundedCornerShape(6.dp)
+                ) {
+                    Text(
+                        text = when (quote.status) {
+                            "Facturada" -> tr(lang, "Invoiced", "Facturada")
+                            "Aprobada" -> tr(lang, "Approved", "Aprobada")
+                            else -> tr(lang, "Pending", "Pendiente")
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                    )
+                }
+            }
+        },
+        text = {
+            Column(
+                Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text("${tr(lang, "Customer", "Cliente")}: ${quote.clientName}", fontWeight = FontWeight.Bold)
+                if (quote.clientPhone.isNotBlank()) Text("${tr(lang, "Phone", "Teléfono")}: ${quote.clientPhone}", style = MaterialTheme.typography.bodySmall)
+                if (quote.clientEmail.isNotBlank()) Text("Email: ${quote.clientEmail}", style = MaterialTheme.typography.bodySmall)
+                if (quote.clientAddress.isNotBlank()) Text("${tr(lang, "Job Address", "Dirección")}: ${quote.clientAddress}", style = MaterialTheme.typography.bodySmall)
+                Text("${tr(lang, "Date", "Fecha")}: ${dateFmt.format(Date(quote.createdAt))}", style = MaterialTheme.typography.bodySmall)
+                if (quote.signatureData.isNotBlank()) {
+                    val signedStr = if (quote.signedAt > 0L) " (${dateFmt.format(Date(quote.signedAt))})" else ""
+                    Text(
+                        text = "${tr(lang, "Customer Signature: Verified ✓", "Firma del Cliente: Verificada ✓")}$signedStr",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.secondary,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+
+                HorizontalDivider()
+                Text(tr(lang, "Included Services:", "Servicios Incluidos:"), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                quote.serviceName.split(" / ").forEach { part ->
+                    val cleanPart = part.split("|").let { names ->
+                        if (names.size >= 2) {
+                            if (lang == "es") names[1].trim() else names[0].trim()
+                        } else part.trim()
+                    }
+                    Text("• $cleanPart", style = MaterialTheme.typography.bodyMedium)
+                }
+
+                if (extraMat > 0.0) {
+                    Text(
+                        text = "${tr(lang, "Extra Materials", "Materiales Extra")}: ${money.format(extraMat)}",
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.secondary
+                    )
+                }
+
+                if (activeDesc.isNotBlank()) {
+                    HorizontalDivider()
+                    Text(tr(lang, "Scope of Work:", "Alcance del Trabajo:"), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                    Text(activeDesc, style = MaterialTheme.typography.bodySmall)
+                }
+
+                if (cleanObs.isNotBlank()) {
+                    HorizontalDivider()
+                    Text("${tr(lang, "Notes", "Observaciones")}: $cleanObs", style = MaterialTheme.typography.bodySmall)
+                }
+
+                HorizontalDivider()
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("TOTAL", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    Text(
+                        text = money.format(quote.total),
+                        style = MaterialTheme.typography.headlineSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (!isInvoice) {
+                    OutlinedButton(onClick = onEdit, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)) {
+                        Text(tr(lang, "Edit", "Editar"))
+                    }
+                    if (quote.status == "Pendiente") {
+                        FilledTonalButton(onClick = onApprove, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)) {
+                            Text(tr(lang, "Approve", "Aprobar"))
+                        }
+                    }
+                    Button(onClick = onConvertToInvoice, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)) {
+                        Text(tr(lang, "Invoice", "Facturar"))
+                    }
+                } else {
+                    Button(onClick = onExportPdf) {
+                        Text("PDF")
+                    }
+                }
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(tr(lang, "Close", "Cerrar"))
+            }
+        }
+    )
 }
 
 @Composable
@@ -4783,8 +5097,8 @@ fun SettingsScreen(
 
         Row(
             Modifier
-             .fillMaxWidth()
-             .padding(end = 6.dp),
+                .fillMaxWidth()
+                .padding(end = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
@@ -4853,8 +5167,8 @@ fun SettingsScreen(
                     }
                 }
                 Spacer(Modifier.height(4.dp))
-                Text("• Editable Per-Service Hours, Multi-Field Search & Locked Invoiced Records", style = MaterialTheme.typography.bodySmall)
-                Text("• Printable Business Financial Reports by Week, Month, 6 Months or All Time", style = MaterialTheme.typography.bodySmall)
+                Text("• Quarter-Hour Service Tuning (0.25h), Per-Service Material & Price Adjustments", style = MaterialTheme.typography.bodySmall)
+                Text("• Quick Estimate Preview Modal & Itemized Extra Materials on Invoices/PDFs", style = MaterialTheme.typography.bodySmall)
                 Text("• Language-Matched PDF Export, Live GPS Arrival Clock & 61 Services", style = MaterialTheme.typography.bodySmall)
             }
         }
