@@ -25,6 +25,7 @@ import java.text.NumberFormat
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlin.math.roundToInt
 
 data class GeneratedPdf(
     val fileName: String,
@@ -35,7 +36,7 @@ private data class PdfLineItem(
     val index: Int,
     val title: String,
     val subtitle: String,
-    val qty: Int,
+    val qty: Double,
     val unitPrice: Double,
     val subtotal: Double
 )
@@ -44,13 +45,19 @@ object QuotePdf {
 
     private fun t(lang: String, en: String, es: String): String = if (lang == "es") es else en
 
+    private fun formatQty(q: Double): String {
+        val rounded = (q * 100.0).roundToInt() / 100.0
+        return if (rounded % 1.0 == 0.0) rounded.toInt().toString() else rounded.toString()
+    }
+
     fun create(
         context: Context,
         quote: QuoteEntity,
         companyLicense: String = "",
         companyPhone: String = "",
         brandName: String = "ApexBid",
-        languageCode: String = "en"
+        languageCode: String = "en",
+        taxOrPermitAmount: Double = 0.0
     ): GeneratedPdf {
         val doc = PdfDocument()
         val pageWidth = 612
@@ -206,8 +213,15 @@ object QuotePdf {
         canvas.drawText("#${quote.id.toString().padStart(4, '0')}", pageWidth - margin - 10f, y + 34f, rightAlignAccent)
         canvas.drawText("${t(languageCode, "Date", "Fecha")}: $dateStr", pageWidth - margin - 10f, y + 50f, rightAlignText)
         if (infoBoxH >= 75f) {
+            val statusLabel = if (quote.signatureData.isNotBlank()) {
+                t(languageCode, "Signed", "Firmado")
+            } else if (isInvoice) {
+                t(languageCode, "Invoiced", "Facturado")
+            } else {
+                t(languageCode, "Valid: 15 Days", "Validez: 15 Días")
+            }
             canvas.drawText(
-                t(languageCode, "Valid: 15 Days", "Validez: 15 Días"),
+                statusLabel,
                 pageWidth - margin - 10f,
                 y + 66f,
                 Paint(mutedPaint).apply { textAlign = Paint.Align.RIGHT }
@@ -216,7 +230,7 @@ object QuotePdf {
 
         y += infoBoxH + 16f
 
-        // 3. Tabla Profesional de Partidas (Servicio / Descripción | Cant. | Precio Unit. | Subtotal)
+        // 3. Tabla Profesional de Partidas (incluyendo gasto de material extra cuando aplica)
         val lineItems = buildBreakdownItems(quote, languageCode)
         val tableHeaderH = 24f
         val thRect = RectF(margin, y, pageWidth - margin, y + tableHeaderH)
@@ -272,7 +286,7 @@ object QuotePdf {
                 textY += 11f
             }
 
-            canvas.drawText(item.qty.toString(), colQtyCenterX, midY, tdCenter)
+            canvas.drawText(formatQty(item.qty), colQtyCenterX, midY, tdCenter)
             canvas.drawText(money.format(item.unitPrice), colUnitRightX, midY, tdRight)
             canvas.drawText(money.format(item.subtotal), colSubRightX, midY, tdRightBold)
 
@@ -326,9 +340,7 @@ object QuotePdf {
         val summaryY = maxOf(y + 4f, 575f).coerceAtMost(615f)
         val leftNotesW = contentWidth * 0.53f
         val totalsBoxX = margin + leftNotesW + 14f
-        val totalsBoxW = pageWidth - margin - totalsBoxX
 
-        // Columna Izquierda: Notas y Condiciones Comerciales
         var ny = summaryY + 12f
         canvas.drawText(t(languageCode, "NOTES & TERMS", "NOTAS Y CONDICIONES"), margin, ny, sectionPaint)
         ny += 14f
@@ -348,7 +360,10 @@ object QuotePdf {
             }
         }
 
-        // Columna Derecha: Subtotal, Impuestos/Otros y Barra Total Verde
+        val cleanTaxOrPermit = taxOrPermitAmount.coerceAtLeast(0.0)
+        val baseSubtotal = (quote.total - cleanTaxOrPermit).coerceAtLeast(0.0)
+        val grandTotal = baseSubtotal + cleanTaxOrPermit
+
         val totalsCardH = 78f
         val totalsRect = RectF(totalsBoxX, summaryY, pageWidth - margin, summaryY + totalsCardH)
         canvas.drawRoundRect(totalsRect, 6f, 6f, boxFillPaint)
@@ -358,10 +373,10 @@ object QuotePdf {
         val tValRight = Paint(boldBodyPaint).apply { textSize = 9.5f; textAlign = Paint.Align.RIGHT }
 
         canvas.drawText(t(languageCode, "SUBTOTAL:", "SUBTOTAL:"), totalsBoxX + 10f, summaryY + 19f, tLabelPaint)
-        canvas.drawText(money.format(quote.total), pageWidth - margin - 10f, summaryY + 19f, tValRight)
+        canvas.drawText(money.format(baseSubtotal), pageWidth - margin - 10f, summaryY + 19f, tValRight)
 
-        canvas.drawText(t(languageCode, "TAX / OTHER:", "IMPUESTOS / OTROS:"), totalsBoxX + 10f, summaryY + 36f, mutedPaint)
-        canvas.drawText(money.format(0.0), pageWidth - margin - 10f, summaryY + 36f, Paint(mutedPaint).apply { textAlign = Paint.Align.RIGHT })
+        canvas.drawText(t(languageCode, "TAX / PERMITS:", "IMPUESTOS / PERMISOS:"), totalsBoxX + 10f, summaryY + 36f, mutedPaint)
+        canvas.drawText(money.format(cleanTaxOrPermit), pageWidth - margin - 10f, summaryY + 36f, Paint(mutedPaint).apply { textAlign = Paint.Align.RIGHT })
 
         val totalBannerRect = RectF(totalsBoxX, summaryY + 46f, pageWidth - margin, summaryY + totalsCardH)
         canvas.drawRoundRect(totalBannerRect, 6f, 6f, accentBarPaint)
@@ -383,9 +398,9 @@ object QuotePdf {
             summaryY + 67f,
             totalWhiteLabel
         )
-        canvas.drawText(money.format(quote.total), pageWidth - margin - 10f, summaryY + 68f, totalWhiteVal)
+        canvas.drawText(money.format(grandTotal), pageWidth - margin - 10f, summaryY + 68f, totalWhiteVal)
 
-        // 7. Línea de Aceptación / Firma del Cliente (siempre visible, con firma digital si existe)
+        // 7. Línea de Aceptación / Firma del Cliente
         val sigLineY = 742f
         val linePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = textMuted
@@ -448,73 +463,89 @@ object QuotePdf {
 
     private fun buildBreakdownItems(quote: QuoteEntity, lang: String): List<PdfLineItem> {
         val rawParts = quote.serviceName.split(" / ").map { it.trim() }.filter { it.isNotEmpty() }
-        if (rawParts.isEmpty()) {
-            return listOf(
+        val extraMat = quote.extraMaterials.coerceAtLeast(0.0)
+        val servicesBudget = if (extraMat > 0.0 && quote.total > extraMat) quote.total - extraMat else quote.total
+
+        val baseItems: List<PdfLineItem> = if (rawParts.isEmpty()) {
+            listOf(
                 PdfLineItem(
                     index = 1,
                     title = t(lang, "Electrical Installation & Service", "Servicio e Instalación Eléctrica"),
                     subtitle = "",
-                    qty = quote.quantity.toInt().coerceAtLeast(1),
-                    unitPrice = quote.total / quote.quantity.coerceAtLeast(1.0),
-                    subtotal = quote.total
+                    qty = quote.quantity.coerceAtLeast(0.25),
+                    unitPrice = servicesBudget / quote.quantity.coerceAtLeast(0.25),
+                    subtotal = servicesBudget
                 )
             )
-        }
-
-        data class ParsedPart(
-            val title: String,
-            val subtitle: String,
-            val qty: Int,
-            val weight: Double
-        )
-
-        val parsedList = rawParts.map { part ->
-            val qtyMatch = Regex("""^\(x(\d+)\)\s*(.+)$""").find(part)
-            val itemQty = qtyMatch?.groupValues?.get(1)?.toIntOrNull() ?: 1
-            val rawNames = (qtyMatch?.groupValues?.get(2) ?: part).split("|").map { it.trim() }
-            val displayTitle = if (rawNames.size >= 2) {
-                if (lang == "es") rawNames[1] else rawNames[0]
-            } else {
-                rawNames.firstOrNull().orEmpty()
-            }
-
-            val catalogMatch = ServiceCatalog.all.find { svc ->
-                rawNames.any { n ->
-                    svc.nameEn.equals(n, ignoreCase = true) || svc.nameEs.equals(n, ignoreCase = true)
-                }
-            }
-            val baseWeight = if (catalogMatch != null) {
-                (catalogMatch.hours * 90.5 + catalogMatch.materials) * itemQty
-            } else {
-                100.0 * itemQty
-            }
-            val sub = if (catalogMatch != null) {
-                t(lang, "NEC code-compliant installation & UL materials", "Instalación conforme al código NEC y materiales UL")
-            } else ""
-
-            ParsedPart(title = displayTitle, subtitle = sub, qty = itemQty, weight = baseWeight.coerceAtLeast(1.0))
-        }
-
-        val totalWeight = parsedList.sumOf { it.weight }.coerceAtLeast(1.0)
-        var accumulated = 0.0
-
-        return parsedList.mapIndexed { idx, p ->
-            val lineTotal = if (idx == parsedList.lastIndex) {
-                (quote.total - accumulated).coerceAtLeast(0.0)
-            } else {
-                val share = Math.round((quote.total * (p.weight / totalWeight)) * 100.0) / 100.0
-                accumulated += share
-                share
-            }
-            val unitPrice = if (p.qty > 0) lineTotal / p.qty else lineTotal
-            PdfLineItem(
-                index = idx + 1,
-                title = p.title,
-                subtitle = p.subtitle,
-                qty = p.qty,
-                unitPrice = unitPrice,
-                subtotal = lineTotal
+        } else {
+            data class ParsedPart(
+                val title: String,
+                val subtitle: String,
+                val qty: Double,
+                val weight: Double
             )
+
+            val parsedList = rawParts.map { part ->
+                val qtyMatch = Regex("""^\(x([0-9]+(?:\.[0-9]+)?)\)\s*(.+)$""").find(part)
+                val itemQty = qtyMatch?.groupValues?.get(1)?.toDoubleOrNull()?.coerceAtLeast(0.25) ?: 1.0
+                val rawNames = (qtyMatch?.groupValues?.get(2) ?: part).split("|").map { it.trim() }
+                val displayTitle = if (rawNames.size >= 2) {
+                    if (lang == "es") rawNames[1] else rawNames[0]
+                } else {
+                    rawNames.firstOrNull().orEmpty()
+                }
+
+                val catalogMatch = ServiceCatalog.all.find { svc ->
+                    rawNames.any { n ->
+                        svc.nameEn.equals(n, ignoreCase = true) || svc.nameEs.equals(n, ignoreCase = true)
+                    }
+                }
+                val baseWeight = if (catalogMatch != null) {
+                    (catalogMatch.hours * 90.5 + catalogMatch.materials) * itemQty
+                } else {
+                    100.0 * itemQty
+                }
+                val sub = if (catalogMatch != null) {
+                    t(lang, "NEC code-compliant installation & UL materials", "Instalación conforme al código NEC y materiales UL")
+                } else ""
+
+                ParsedPart(title = displayTitle, subtitle = sub, qty = itemQty, weight = baseWeight.coerceAtLeast(1.0))
+            }
+
+            val totalWeight = parsedList.sumOf { it.weight }.coerceAtLeast(1.0)
+            var accumulated = 0.0
+
+            parsedList.mapIndexed { idx, p ->
+                val lineTotal = if (idx == parsedList.lastIndex) {
+                    (servicesBudget - accumulated).coerceAtLeast(0.0)
+                } else {
+                    val share = Math.round((servicesBudget * (p.weight / totalWeight)) * 100.0) / 100.0
+                    accumulated += share
+                    share
+                }
+                val unitPrice = if (p.qty > 0.0) lineTotal / p.qty else lineTotal
+                PdfLineItem(
+                    index = idx + 1,
+                    title = p.title,
+                    subtitle = p.subtitle,
+                    qty = p.qty,
+                    unitPrice = unitPrice,
+                    subtotal = lineTotal
+                )
+            }
+        }
+
+        return if (extraMat > 0.0) {
+            baseItems + PdfLineItem(
+                index = baseItems.size + 1,
+                title = t(lang, "Additional / Extra Materials", "Materiales Adicionales / Extra"),
+                subtitle = t(lang, "Equipment, hardware or job-specific supplies", "Equipo, herrajes o suministros específicos del trabajo"),
+                qty = 1.0,
+                unitPrice = extraMat,
+                subtotal = extraMat
+            )
+        } else {
+            baseItems
         }
     }
 
