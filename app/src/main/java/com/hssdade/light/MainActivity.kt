@@ -164,6 +164,17 @@ fun formatDurationHours(minutes: Int, lang: String): String {
     return if (lang == "es") "$formatted h" else "$formatted hr"
 }
 
+fun stepQuarterHourValue(currentHours: Double, delta: Double): Double {
+    val next = ((currentHours + delta) * 4.0).roundToInt() / 4.0
+    return next.coerceAtLeast(0.25)
+}
+
+fun formatQuarterHoursLabel(hours: Double): String {
+    val rounded = (hours * 100.0).roundToInt() / 100.0
+    return if (rounded % 1.0 == 0.0) rounded.toInt().toString()
+    else "%.2f".format(Locale.US, rounded).trimEnd('0').trimEnd('.')
+}
+
 fun formatUsPhoneInput(raw: String): String {
     val digits = raw.filter { it.isDigit() }.take(10)
     return when {
@@ -3583,9 +3594,21 @@ fun QuoteScreen(
 
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                        horizontalArrangement = Arrangement.spacedBy(3.dp)
                                     ) {
-                                        Text(tr(lang, "Hrs/unit:", "Hrs/ud:"), style = MaterialTheme.typography.labelSmall)
+                                        Text(tr(lang, "Hrs:", "Hrs:"), style = MaterialTheme.typography.labelSmall)
+                                        OutlinedButton(
+                                            onClick = {
+                                                val nextH = stepQuarterHourValue(unitHrs, -0.25)
+                                                selectedHours[service.id] = nextH
+                                                hourTextInputs[service.id] = formatQuarterHoursLabel(nextH)
+                                                servicesModifiedDuringEdit = true
+                                            },
+                                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
+                                            modifier = Modifier.height(30.dp)
+                                        ) {
+                                            Text("-0.25", style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                                        }
                                         OutlinedTextField(
                                             value = hrsText,
                                             onValueChange = { raw ->
@@ -3597,7 +3620,7 @@ fun QuoteScreen(
                                                     servicesModifiedDuringEdit = true
                                                 }
                                             },
-                                            modifier = Modifier.width(66.dp),
+                                            modifier = Modifier.width(56.dp),
                                             textStyle = MaterialTheme.typography.bodySmall.copy(
                                                 fontWeight = FontWeight.Bold,
                                                 textAlign = TextAlign.Center
@@ -3605,6 +3628,18 @@ fun QuoteScreen(
                                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                                             singleLine = true
                                         )
+                                        OutlinedButton(
+                                            onClick = {
+                                                val nextH = stepQuarterHourValue(unitHrs, 0.25)
+                                                selectedHours[service.id] = nextH
+                                                hourTextInputs[service.id] = formatQuarterHoursLabel(nextH)
+                                                servicesModifiedDuringEdit = true
+                                            },
+                                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
+                                            modifier = Modifier.height(30.dp)
+                                        ) {
+                                            Text("+0.25", style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                                        }
                                     }
                                 }
                             }
@@ -3850,6 +3885,14 @@ fun QuoteScreen(
                     Text(tr(lang, "Estimate Summary", "Resumen de cotización"), style = MaterialTheme.typography.titleMedium)
                     Text("${tr(lang, "Estimated Hours", "Horas estimadas")}: ${"%.2f".format(Locale.US, laborHours * globalMultiplier)}")
                     Text("${tr(lang, "Base + Extra Materials", "Materiales base + adicionales")}: ${money.format(materials * globalMultiplier)}")
+                    if (additionalMaterials > 0.0) {
+    Text(
+        "${tr(lang, "Extra Materials Included", "Material extra incluido")}: ${money.format(additionalMaterials * globalMultiplier)}",
+        style = MaterialTheme.typography.bodySmall,
+        fontWeight = FontWeight.SemiBold,
+        color = MaterialTheme.colorScheme.secondary
+    )
+}
                     Text("TOTAL", style = MaterialTheme.typography.labelLarge)
                     Text(money.format(total), style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
                     Text(
@@ -3887,7 +3930,10 @@ fun QuoteScreen(
                                 serviceName = names,
                                 descriptionEs = finalEs,
                                 descriptionEn = finalEn,
-                                observations = notes.trim(),
+                                observations = if (additionalMaterials > 0.0) {
+    val tag = "[Extra Materials: ${money.format(additionalMaterials * globalMultiplier)}]"
+    if (notes.isBlank()) tag else "${notes.trim()} · $tag"
+} else notes.trim(),
                                 quantity = globalMultiplier,
                                 total = total,
                                 photoUris = attachedPhotos.joinToString("|")
@@ -3901,7 +3947,10 @@ fun QuoteScreen(
                                 serviceName = names,
                                 descriptionEs = finalEs,
                                 descriptionEn = finalEn,
-                                observations = notes.trim(),
+                                observations = if (additionalMaterials > 0.0) {
+    val tag = "[Extra Materials: ${money.format(additionalMaterials * globalMultiplier)}]"
+    if (notes.isBlank()) tag else "${notes.trim()} · $tag"
+} else notes.trim(),
                                 quantity = globalMultiplier,
                                 total = total,
                                 status = "Pendiente",
