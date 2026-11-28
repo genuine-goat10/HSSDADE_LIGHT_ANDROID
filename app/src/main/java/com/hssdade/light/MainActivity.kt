@@ -133,7 +133,7 @@ private fun formatAddressSuggestion(input: String): String {
     val trimmed = input.trim()
     if (trimmed.isEmpty()) return ""
     val dirTokens = setOf("nw", "ne", "sw", "se", "n", "s", "e", "w", "fl", "us", "apt", "ste")
-    return trimmed.split(Regex("\s+")).joinToString(" ") { part ->
+    return trimmed.split(Regex("\\s+")).joinToString(" ") { part ->
         val low = part.lowercase()
         when {
             low in dirTokens -> part.uppercase()
@@ -1193,18 +1193,10 @@ private fun EstimateScreen(
 
     fun regenerateScope(lines: List<SelectedServiceLine>) {
         if (lines.isEmpty()) return
-        val bulletsEn = lines.joinToString("
-") { "• (x${formatNumberClean(it.qty)}) ${it.service.nameEn}" }
-        val bulletsEs = lines.joinToString("
-") { "• (x${formatNumberClean(it.qty)}) ${it.service.nameEs}" }
-        descEn = "General Scope of Electrical Work:
-Supply of UL-listed materials and professional installation/service of:
-$bulletsEn
-All work performed in strict compliance with the National Electrical Code (NEC), including final voltage, continuity, and safety testing."
-        descEs = "Descripción General del Trabajo Eléctrico:
-Suministro de materiales certificados UL e instalación/servicio profesional de:
-$bulletsEs
-Todo el trabajo se ejecutará conforme al Código Eléctrico Nacional (NEC), incluyendo pruebas finales de voltaje, continuidad y seguridad."
+        val bulletsEn = lines.joinToString("\n") { "• (x${formatNumberClean(it.qty)}) ${it.service.nameEn}" }
+        val bulletsEs = lines.joinToString("\n") { "• (x${formatNumberClean(it.qty)}) ${it.service.nameEs}" }
+        descEn = "General Scope of Electrical Work:\nSupply of UL-listed materials and professional installation/service of:\n$bulletsEn\nAll work performed in strict compliance with the National Electrical Code (NEC), including final voltage, continuity, and safety testing."
+        descEs = "Descripción General del Trabajo Eléctrico:\nSuministro de materiales certificados UL e instalación/servicio profesional de:\n$bulletsEs\nTodo el trabajo se ejecutará conforme al Código Eléctrico Nacional (NEC), incluyendo pruebas finales de voltaje, continuidad y seguridad."
     }
 
     Column(
@@ -1872,8 +1864,7 @@ private fun QuotesHistoryScreen(
                             onClick = {
                                 val emailIntent = Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:${quote.clientEmail}")).apply {
                                     putExtra(Intent.EXTRA_SUBJECT, "${settings.businessName} - #${quote.id.toString().padStart(4, '0')}")
-                                    putExtra(Intent.EXTRA_TEXT, "${quote.serviceName}
-Total: ${money.format(quote.total)}")
+                                    putExtra(Intent.EXTRA_TEXT, "${quote.serviceName}\nTotal: ${money.format(quote.total)}")
                                 }
                                 context.startActivity(emailIntent)
                             },
