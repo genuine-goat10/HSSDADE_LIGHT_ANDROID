@@ -463,7 +463,7 @@ object QuotePdf {
 
     private fun buildBreakdownItems(quote: QuoteEntity, lang: String): List<PdfLineItem> {
         val rawParts = quote.serviceName.split(" / ").map { it.trim() }.filter { it.isNotEmpty() }
-        val extraMat = quote.extraMaterials.coerceAtLeast(0.0)
+        val extraMat = 0.0
         val servicesBudget = if (extraMat > 0.0 && quote.total > extraMat) quote.total - extraMat else quote.total
 
         val baseItems: List<PdfLineItem> = if (rawParts.isEmpty()) {
