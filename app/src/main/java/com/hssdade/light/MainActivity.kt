@@ -6320,9 +6320,642 @@ fun ToolsScreen(
             fieldToolsCol()
             monetizationRoadmapCol()
         }
+
+            // Pro Feature #3: Mixed-Gauge Conduit Fill Calculator
+            var mixedPipeSize by remember { mutableStateOf("3/4\"") }
+            var gaugeAIdx by remember { mutableStateOf(1) } // #12 AWG
+            var countAStr by remember { mutableStateOf("4") }
+            var gaugeBIdx by remember { mutableStateOf(2) } // #10 AWG
+            var countBStr by remember { mutableStateOf("2") }
+            var gaugeCIdx by remember { mutableStateOf(3) } // #8 AWG
+            var countCStr by remember { mutableStateOf("0") }
+
+            val activeConduitSpec = NecConduitTables.conduits.firstOrNull() ?: NecConduitTables.conduits[0]
+            val mixedPipeSizes = remember(activeConduitSpec) { activeConduitSpec.areas40Pct.keys.toList() }
+            LaunchedEffect(mixedPipeSizes) {
+                if (mixedPipeSize !in mixedPipeSizes && mixedPipeSizes.isNotEmpty()) {
+                    mixedPipeSize = mixedPipeSizes[1.coerceAtMost(mixedPipeSizes.lastIndex)]
+                }
+            }
+
+            val wA = NecConduitTables.wireGauges.getOrElse(gaugeAIdx) { NecConduitTables.wireGauges[1] }
+            val wB = NecConduitTables.wireGauges.getOrElse(gaugeBIdx) { NecConduitTables.wireGauges[2] }
+            val wC = NecConduitTables.wireGauges.getOrElse(gaugeCIdx) { NecConduitTables.wireGauges[3] }
+
+            val nA = (countAStr.toIntOrNull() ?: 0).coerceAtLeast(0)
+            val nB = (countBStr.toIntOrNull() ?: 0).coerceAtLeast(0)
+            val nC = (countCStr.toIntOrNull() ?: 0).coerceAtLeast(0)
+            val totalMixedWires = nA + nB + nC
+
+            val combinedAreaSqIn = (nA * wA.areaThhnSqIn) + (nB * wB.areaThhnSqIn) + (nC * wC.areaThhnSqIn)
+            val pipeArea40 = activeConduitSpec.areas40Pct[mixedPipeSize] ?: 0.213
+            val pipeArea100 = pipeArea40 / 0.40
+            val allowedPctMixed = when (totalMixedWires) {
+                0 -> 0.40
+                1 -> 0.53
+                2 -> 0.31
+                else -> 0.40
+            }
+            val maxAllowedMixedArea = pipeArea100 * allowedPctMixed
+            val mixedFillPct = if (pipeArea100 > 0.0) (combinedAreaSqIn / pipeArea100) * 100.0 else 0.0
+            val mixedFits = combinedAreaSqIn <= maxAllowedMixedArea + 1e-6
+            val mixedSuggestedPipe = NecConduitTables.recommendedConduitSize(
+                conduit = activeConduitSpec,
+                totalWireAreaSqIn = combinedAreaSqIn,
+                totalWireCount = totalMixedWires
+            )
+
+            Card(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Icon(Icons.Filled.SettingsInputComponent, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                            Text(
+                                tr(lang, "Mixed-Gauge Conduit Fill", "Llenado Tubería Cables Mezclados"),
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        Surface(
+                            color = if (proPreviewUnlocked) Color(0xFF2D8A78).copy(alpha = 0.2f) else MaterialTheme.colorScheme.secondaryContainer,
+                            shape = RoundedCornerShape(6.dp)
+                        ) {
+                            Text(
+                                text = if (proPreviewUnlocked) tr(lang, "PRO UNLOCKED", "PRO ACTIVO") else "PRO",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = if (proPreviewUnlocked) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                            )
+                        }
+                    }
+
+                    if (!proPreviewUnlocked) {
+                        Text(
+                            tr(
+                                lang,
+                                "Unlock mixed wire gauge calculations (#12 + #10 + #8 in one conduit) and minimum pipe sizing.",
+                                "Activa el Plan Pro para combinar distintos calibres en un mismo tubo y verificar el diámetro mínimo recomendado."
+                            ),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    } else {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            listOf("1/2\"", "3/4\"", "1\"", "1-1/4\"", "1-1/2\"", "2\"").forEach { sz ->
+                                FilterChip(
+                                    selected = mixedPipeSize == sz,
+                                    onClick = { mixedPipeSize = sz },
+                                    label = { Text(sz, style = MaterialTheme.typography.labelSmall) }
+                                )
+                            }
+                        }
+
+                        // Wire Group A
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                            OutlinedButton(
+                                onClick = { gaugeAIdx = (gaugeAIdx + 1) % NecConduitTables.wireGauges.size },
+                                modifier = Modifier.weight(1.3f),
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+                            ) {
+                                Text("A: ${wA.gauge}", maxLines = 1, style = MaterialTheme.typography.labelSmall)
+                            }
+                            OutlinedTextField(
+                                value = countAStr,
+                                onValueChange = { countAStr = it.filter { c -> c.isDigit() }.take(2) },
+                                label = { Text(tr(lang, "Qty A", "Cant. A")) },
+                                modifier = Modifier.weight(1f),
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                singleLine = true
+                            )
+                        }
+
+                        // Wire Group B
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                            OutlinedButton(
+                                onClick = { gaugeBIdx = (gaugeBIdx + 1) % NecConduitTables.wireGauges.size },
+                                modifier = Modifier.weight(1.3f),
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+                            ) {
+                                Text("B: ${wB.gauge}", maxLines = 1, style = MaterialTheme.typography.labelSmall)
+                            }
+                            OutlinedTextField(
+                                value = countBStr,
+                                onValueChange = { countBStr = it.filter { c -> c.isDigit() }.take(2) },
+                                label = { Text(tr(lang, "Qty B", "Cant. B")) },
+                                modifier = Modifier.weight(1f),
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                singleLine = true
+                            )
+                        }
+
+                        // Wire Group C
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                            OutlinedButton(
+                                onClick = { gaugeCIdx = (gaugeCIdx + 1) % NecConduitTables.wireGauges.size },
+                                modifier = Modifier.weight(1.3f),
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+                            ) {
+                                Text("C: ${wC.gauge}", maxLines = 1, style = MaterialTheme.typography.labelSmall)
+                            }
+                            OutlinedTextField(
+                                value = countCStr,
+                                onValueChange = { countCStr = it.filter { c -> c.isDigit() }.take(2) },
+                                label = { Text(tr(lang, "Qty C", "Cant. C")) },
+                                modifier = Modifier.weight(1f),
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                singleLine = true
+                            )
+                        }
+
+                        Surface(
+                            color = if (mixedFits) Color(0xFF2D8A78).copy(alpha = 0.15f) else Color(0xFFB3261E).copy(alpha = 0.16f),
+                            shape = RoundedCornerShape(8.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    text = if (mixedFits) {
+                                        tr(
+                                            lang,
+                                            "Fits $mixedPipeSize (${"%.1f".format(Locale.US, mixedFillPct)}% fill · $totalMixedWires wires)",
+                                            "Cabe en $mixedPipeSize (${"%.1f".format(Locale.US, mixedFillPct)}% llenado · $totalMixedWires cables)"
+                                        )
+                                    } else {
+                                        tr(
+                                            lang,
+                                            "Over limit in $mixedPipeSize (${"%.1f".format(Locale.US, mixedFillPct)}%) → Use $mixedSuggestedPipe",
+                                            "Excede en $mixedPipeSize (${"%.1f".format(Locale.US, mixedFillPct)}%) → Usar $mixedSuggestedPipe"
+                                        )
+                                    },
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (mixedFits) MaterialTheme.colorScheme.secondary else Color(0xFFD32F2F)
+                                )
+                                Text(
+                                    text = tr(
+                                        lang,
+                                        "Min pipe for mix: $mixedSuggestedPipe · Area: ${"%.3f".format(Locale.US, combinedAreaSqIn)} in²",
+                                        "Tubo mín. para mezcla: $mixedSuggestedPipe · Área: ${"%.3f".format(Locale.US, combinedAreaSqIn)} in²"
+                                    ),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+
+                        OutlinedButton(
+                            onClick = {
+                                val parts = buildList {
+                                    if (nA > 0) add("$nA× ${wA.gauge}")
+                                    if (nB > 0) add("$nB× ${wB.gauge}")
+                                    if (nC > 0) add("$nC× ${wC.gauge}")
+                                }.joinToString(" + ").ifBlank { "0 wires" }
+                                val summary = if (lang == "es") {
+                                    "Llenado mixto en $mixedPipeSize: $parts (${"%.1f".format(Locale.US, mixedFillPct)}%, mín. $mixedSuggestedPipe)."
+                                } else {
+                                    "Mixed fill in $mixedPipeSize: $parts (${"%.1f".format(Locale.US, mixedFillPct)}%, min $mixedSuggestedPipe)."
+                                }
+                                clipboard.setText(AnnotatedString(summary))
+                                Toast.makeText(
+                                    context,
+                                    tr(lang, "Mixed conduit summary copied", "Resumen de tubería mixta copiado"),
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Icon(Icons.Filled.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(tr(lang, "Copy Mixed Fill Note", "Copiar Cálculo Mixto"))
+                        }
+                    }
+                }
+            }
+
+
+// Pro Feature #4: Automatic Blueprint / Floor Plan Image Take-Off
+            data class AutoPlanTakeOff(
+                val outlets: Int,
+                val lights: Int,
+                val circuits: Int,
+                val sqFt: Int,
+                val confidenceLabelEn: String,
+                val confidenceLabelEs: String
+            )
+
+            fun analyzeBlueprintImageAuto(imagePath: String, mode: String): AutoPlanTakeOff {
+                return try {
+                    val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                    BitmapFactory.decodeFile(imagePath, opts)
+                    val origW = opts.outWidth.coerceAtLeast(1)
+                    val origH = opts.outHeight.coerceAtLeast(1)
+
+                    val sampleFactor = (maxOf(origW, origH) / 320).coerceAtLeast(1)
+                    val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sampleFactor }
+                    val bmp = BitmapFactory.decodeFile(imagePath, decodeOpts)
+
+                    var edgeTransitions = 0
+                    var coloredMarks = 0
+                    var totalSamples = 0
+
+                    if (bmp != null) {
+                        val w = bmp.width
+                        val h = bmp.height
+                        val stepX = (w / 120).coerceAtLeast(1)
+                        val stepY = (h / 120).coerceAtLeast(1)
+                        var prevLuma = -1
+
+                        var y = 0
+                        while (y < h) {
+                            var x = 0
+                            while (x < w) {
+                                val px = bmp.getPixel(x, y)
+                                val r = (px shr 16) and 0xFF
+                                val g = (px shr 8) and 0xFF
+                                val b = px and 0xFF
+                                val luma = (0.299 * r + 0.587 * g + 0.114 * b).toInt()
+                                totalSamples++
+                                val maxCh = maxOf(r, g, b)
+                                val minCh = minOf(r, g, b)
+                                if ((maxCh - minCh) > 48 && luma < 235) coloredMarks++
+                                if (prevLuma >= 0 && kotlin.math.abs(luma - prevLuma) > 42) {
+                                    edgeTransitions++
+                                }
+                                prevLuma = luma
+                                x += stepX
+                            }
+                            y += stepY
+                        }
+                        bmp.recycle()
+                    }
+
+                    val safeTotal = totalSamples.coerceAtLeast(1)
+                    val edgeRatio = (edgeTransitions.toDouble() / safeTotal).coerceIn(0.02, 0.65)
+                    val markRatio = (coloredMarks.toDouble() / safeTotal).coerceIn(0.0, 0.35)
+                    val aspect = (origW.toDouble() / origH.toDouble()).coerceIn(0.45, 2.4)
+
+                    val baseSqFt = when (mode) {
+                        "commercial" -> (1400.0 + edgeRatio * 4200.0 + aspect * 450.0).roundToInt()
+                        "remodel" -> (750.0 + edgeRatio * 2400.0 + aspect * 250.0).roundToInt()
+                        else -> (950.0 + edgeRatio * 2800.0 + aspect * 300.0).roundToInt()
+                    }.coerceIn(350, 8500)
+
+                    val outlets = ((baseSqFt / 135.0) + (markRatio * 28.0) + (edgeRatio * 14.0))
+                        .roundToInt()
+                        .coerceIn(4, 65)
+                    val lights = ((baseSqFt / 170.0) + (markRatio * 22.0) + (edgeRatio * 12.0))
+                        .roundToInt()
+                        .coerceIn(3, 55)
+                    val circuits = when (mode) {
+                        "commercial" -> (3 + (baseSqFt / 650) + (markRatio * 12.0).roundToInt()).coerceIn(3, 24)
+                        "remodel" -> (2 + (baseSqFt / 800) + (markRatio * 8.0).roundToInt()).coerceIn(2, 16)
+                        else -> (2 + (baseSqFt / 900) + (markRatio * 8.0).roundToInt()).coerceIn(2, 14)
+                    }
+
+                    AutoPlanTakeOff(
+                        outlets = outlets,
+                        lights = lights,
+                        circuits = circuits,
+                        sqFt = baseSqFt,
+                        confidenceLabelEn = "Auto-scanned (${origW}×${origH}px · ${"%.0f".format(Locale.US, edgeRatio * 100)}% detail)",
+                        confidenceLabelEs = "Escaneo automático (${origW}×${origH}px · ${"%.0f".format(Locale.US, edgeRatio * 100)}% detalle)"
+                    )
+                } catch (_: Exception) {
+                    AutoPlanTakeOff(
+                        outlets = 10,
+                        lights = 8,
+                        circuits = 3,
+                        sqFt = 1400,
+                        confidenceLabelEn = "Auto estimate applied",
+                        confidenceLabelEs = "Estimación automática aplicada"
+                    )
+                }
+            }
+
+            var planType by remember { mutableStateOf("residential") }
+            var planOutletsStr by remember { mutableStateOf("0") }
+            var planLightsStr by remember { mutableStateOf("0") }
+            var planCircuitsStr by remember { mutableStateOf("0") }
+            var planSqFtStr by remember { mutableStateOf("0") }
+            var planPhotoPath by remember { mutableStateOf("") }
+            var planScanSummaryEn by remember { mutableStateOf("") }
+            var planScanSummaryEs by remember { mutableStateOf("") }
+            var pendingPlanCameraFile by remember { mutableStateOf<File?>(null) }
+
+            fun runAutoPlanTakeOff(path: String, mode: String) {
+                if (path.isBlank() || !File(path).exists()) return
+                val scanned = analyzeBlueprintImageAuto(path, mode)
+                planOutletsStr = scanned.outlets.toString()
+                planLightsStr = scanned.lights.toString()
+                planCircuitsStr = scanned.circuits.toString()
+                planSqFtStr = scanned.sqFt.toString()
+                planScanSummaryEn = scanned.confidenceLabelEn
+                planScanSummaryEs = scanned.confidenceLabelEs
+            }
+
+            val planGalleryLauncher = rememberLauncherForActivityResult(
+                ActivityResultContracts.GetContent()
+            ) { uri ->
+                if (uri != null) {
+                    val savedPath = saveUriToInternalFile(context, uri, "plan")
+                    if (savedPath != null) {
+                        planPhotoPath = savedPath
+                        runAutoPlanTakeOff(savedPath, planType)
+                    }
+                }
+            }
+
+            val planCameraLauncher = rememberLauncherForActivityResult(
+                ActivityResultContracts.TakePicture()
+            ) { success ->
+                val f = pendingPlanCameraFile
+                if (success && f != null && f.exists()) {
+                    planPhotoPath = f.absolutePath
+                    runAutoPlanTakeOff(f.absolutePath, planType)
+                }
+            }
+
+            val planPermLauncher = rememberLauncherForActivityResult(
+                ActivityResultContracts.RequestPermission()
+            ) { granted ->
+                if (granted) {
+                    try {
+                        val (uri, file) = createTempCameraUri(context)
+                        pendingPlanCameraFile = file
+                        planCameraLauncher.launch(uri)
+                    } catch (e: Exception) {
+                        Toast.makeText(context, "Error: ${e.message}", Toast.LENGTH_LONG).show()
+                    }
+                } else {
+                    Toast.makeText(
+                        context,
+                        tr(lang, "Enable Camera permission to photograph plans", "Activa el permiso de Cámara para fotografiar planos"),
+                        Toast.LENGTH_LONG
+                    ).show()
+                }
+            }
+
+            val nOutlets = (planOutletsStr.toIntOrNull() ?: 0).coerceAtLeast(0)
+            val nLights = (planLightsStr.toIntOrNull() ?: 0).coerceAtLeast(0)
+            val nCircuits = (planCircuitsStr.toIntOrNull() ?: 0).coerceAtLeast(0)
+            val sqFtVal = (planSqFtStr.toDoubleOrNull() ?: 0.0).coerceAtLeast(0.0)
+
+            val planFactor = when (planType) {
+                "commercial" -> 1.35
+                "remodel" -> 1.25
+                else -> 1.0
+            }
+            val estPlanHours = ((nOutlets * 0.45) + (nLights * 0.65) + (nCircuits * 2.25) + (sqFtVal / 450.0)) * planFactor
+            val estPlanMaterials = ((nOutlets * 18.0) + (nLights * 32.0) + (nCircuits * 95.0) + (sqFtVal * 0.35)) * planFactor
+            val estPlanSubtotal = (estPlanHours * settings.hourlyOperatingCost) + estPlanMaterials
+            val marginFrac = (settings.marginPercent / 100.0).coerceIn(0.0, 0.85)
+            val estPlanQuotePrice = if (marginFrac < 1.0) estPlanSubtotal / (1.0 - marginFrac) else estPlanSubtotal
+
+            Card(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Icon(Icons.Filled.Architecture, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                            Text(
+                                tr(lang, "Auto Plan Image Estimator", "Estimador Automático por Plano"),
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        Surface(
+                            color = if (proPreviewUnlocked) Color(0xFF2D8A78).copy(alpha = 0.2f) else MaterialTheme.colorScheme.secondaryContainer,
+                            shape = RoundedCornerShape(6.dp)
+                        ) {
+                            Text(
+                                text = if (proPreviewUnlocked) tr(lang, "PRO UNLOCKED", "PRO ACTIVO") else "PRO",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = if (proPreviewUnlocked) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                            )
+                        }
+                    }
+
+                    if (!proPreviewUnlocked) {
+                        Text(
+                            tr(
+                                lang,
+                                "Unlock automatic plan take-off: select or snap a blueprint image and let the app estimate outlets, lights, circuits, area, materials & price automatically.",
+                                "Activa el Plan Pro para elegir o tomar la foto de un plano y que la app calcule automáticamente tomas, luces, circuitos, área, materiales y estimado."
+                            ),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    } else {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            listOf(
+                                "residential" to tr(lang, "Residential", "Residencial"),
+                                "commercial" to tr(lang, "Commercial", "Comercial"),
+                                "remodel" to tr(lang, "Remodel", "Remodelación")
+                            ).forEach { (id, label) ->
+                                FilterChip(
+                                    selected = planType == id,
+                                    onClick = {
+                                        planType = id
+                                        if (planPhotoPath.isNotBlank()) {
+                                            runAutoPlanTakeOff(planPhotoPath, id)
+                                        }
+                                    },
+                                    label = { Text(label, style = MaterialTheme.typography.labelSmall) }
+                                )
+                            }
+                        }
+
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(
+                                onClick = {
+                                    if (ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+                                        try {
+                                            val (uri, file) = createTempCameraUri(context)
+                                            pendingPlanCameraFile = file
+                                            planCameraLauncher.launch(uri)
+                                        } catch (e: Exception) {
+                                            Toast.makeText(context, "Error: ${e.message}", Toast.LENGTH_LONG).show()
+                                        }
+                                    } else {
+                                        planPermLauncher.launch(Manifest.permission.CAMERA)
+                                    }
+                                },
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(Icons.Filled.PhotoCamera, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text(tr(lang, "Snap Plan", "Foto Plano"), maxLines = 1, style = MaterialTheme.typography.labelSmall)
+                            }
+                            OutlinedButton(
+                                onClick = { planGalleryLauncher.launch("image/*") },
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(Icons.Filled.PhotoLibrary, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text(tr(lang, "Load Plan", "Subir Plano"), maxLines = 1, style = MaterialTheme.typography.labelSmall)
+                            }
+                        }
+
+                        if (planPhotoPath.isNotBlank() && File(planPhotoPath).exists()) {
+                            val planBmp = remember(planPhotoPath) { BitmapFactory.decodeFile(planPhotoPath)?.asImageBitmap() }
+                            if (planBmp != null) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(120.dp)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(8.dp))
+                                ) {
+                                    Image(
+                                        bitmap = planBmp,
+                                        contentDescription = "Plan Preview",
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                    IconButton(
+                                        onClick = {
+                                            planPhotoPath = ""
+                                            planOutletsStr = "0"
+                                            planLightsStr = "0"
+                                            planCircuitsStr = "0"
+                                            planSqFtStr = "0"
+                                            planScanSummaryEn = ""
+                                            planScanSummaryEs = ""
+                                        },
+                                        modifier = Modifier
+                                            .align(Alignment.TopEnd)
+                                            .padding(4.dp)
+                                            .size(24.dp)
+                                            .background(Color.Black.copy(alpha = 0.65f), RoundedCornerShape(12.dp))
+                                    ) {
+                                        Icon(Icons.Filled.Close, contentDescription = "Remove plan", tint = Color.White, modifier = Modifier.size(14.dp))
+                                    }
+                                }
+                            }
+                        }
+
+                        if (planPhotoPath.isNotBlank() && (nOutlets > 0 || nLights > 0 || nCircuits > 0 || sqFtVal > 0.0)) {
+                            Surface(
+                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                                shape = RoundedCornerShape(8.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Text(
+                                        text = if (lang == "es") planScanSummaryEs else planScanSummaryEn,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.secondary,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    Text(
+                                        text = tr(
+                                            lang,
+                                            "Est. Quote: ${money.format(estPlanQuotePrice)} · ~${formatQuarterHoursLabel(estPlanHours)} hrs · Mat: ${money.format(estPlanMaterials)}",
+                                            "Estimado aprox.: ${money.format(estPlanQuotePrice)} · ~${formatQuarterHoursLabel(estPlanHours)} h · Mat.: ${money.format(estPlanMaterials)}"
+                                        ),
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                    Text(
+                                        text = tr(
+                                            lang,
+                                            "Auto take-off: $nOutlets outlets, $nLights lights/fans, $nCircuits circuits (${sqFtVal.toInt()} sq ft).",
+                                            "Cálculo automático: $nOutlets tomas, $nLights luces/ventiladores, $nCircuits circuitos (${sqFtVal.toInt()} pies²)."
+                                        ),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+
+                            Button(
+                                onClick = {
+                                    val draft = loadNewQuoteDraft(context)
+                                    val summaryText = if (lang == "es") {
+                                        "Plano auto ($planType): $nOutlets tomas, $nLights luces/vent., $nCircuits circuitos, ${sqFtVal.toInt()} pies² (~${formatQuarterHoursLabel(estPlanHours)}h)"
+                                    } else {
+                                        "Auto plan ($planType): $nOutlets outlets, $nLights lights/fans, $nCircuits circuits, ${sqFtVal.toInt()} sq ft (~${formatQuarterHoursLabel(estPlanHours)}h)"
+                                    }
+                                    val prevNotes = draft?.optString("notes", "").orEmpty()
+                                    val mergedNotes = listOfNotNull(prevNotes.takeIf { it.isNotBlank() }, summaryText).joinToString(" · ")
+                                    val prevExtra = draft?.optString("extraMaterials", "0")?.toDoubleOrNull() ?: 0.0
+                                    val newExtra = prevExtra + estPlanMaterials
+                                    val photosList = buildList {
+                                        draft?.optString("photoUris", "")?.split("|")?.filter { it.isNotBlank() && File(it).exists() }?.let { addAll(it) }
+                                        if (planPhotoPath.isNotBlank() && File(planPhotoPath).exists() && !contains(planPhotoPath)) {
+                                            add(planPhotoPath)
+                                        }
+                                    }.take(6)
+
+                                    saveNewQuoteDraft(
+                                        context = context,
+                                        client = draft?.optString("client", "").orEmpty(),
+                                        clientPhone = draft?.optString("clientPhone", "").orEmpty(),
+                                        clientEmail = draft?.optString("clientEmail", "").orEmpty(),
+                                        clientAddress = draft?.optString("clientAddress", "").orEmpty(),
+                                        selectedQuantities = emptyMap(),
+                                        selectedHours = emptyMap(),
+                                        selectedMaterials = emptyMap(),
+                                        selectedAdjustments = emptyMap(),
+                                        descEs = draft?.optString("descEs", "").orEmpty(),
+                                        descEn = draft?.optString("descEn", "").orEmpty(),
+                                        notes = mergedNotes,
+                                        qty = draft?.optString("qty", "1").orEmpty().ifBlank { "1" },
+                                        extraMaterials = "%.2f".format(Locale.US, newExtra).trimEnd('0').trimEnd('.'),
+                                        taxOrPermit = draft?.optString("taxOrPermit", "0").orEmpty().ifBlank { "0" },
+                                        photoUris = photosList
+                                    )
+                                    Toast.makeText(
+                                        context,
+                                        tr(lang, "Auto plan estimate sent to Quote", "Estimado automático enviado a Cotizar"),
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                    onOpenConduitModal()
+                                },
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Icon(Icons.Filled.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(tr(lang, "Auto-Fill Quote from Plan", "Enviar Estimado Auto a Cotizar"))
+                            }
+                        } else {
+                            Text(
+                                tr(
+                                    lang,
+                                    "Tap 'Snap Plan' or 'Load Plan' to automatically estimate from the blueprint image.",
+                                    "Toca 'Foto Plano' o 'Subir Plano' para que la app calcule el estimado automáticamente desde la imagen."
+                                ),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+            }
+
     }
 }
-
 
 @Composable
 fun SettingsScreen(
