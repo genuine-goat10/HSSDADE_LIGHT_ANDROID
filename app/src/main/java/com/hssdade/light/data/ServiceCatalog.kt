@@ -27,6 +27,7 @@ object ServiceCatalog {
         ServiceItem(40, "Receptáculos e interruptores", "Timbre con cámara (Ring / Nest) y transformador", "Smart Video Doorbell & Transformer Upgrade", 1.5, 45.0),
         ServiceItem(41, "Receptáculos e interruptores", "Reemplazo de detector de humo / CO interconectado", "Hardwired Interconnected Smoke & CO Detector", 1.0, 48.0),
         ServiceItem(42, "Receptáculos e interruptores", "Tomacorriente de servicio GFCI exterior para A/C (requisito NEC 25 pies)", "Exterior HVAC Service GFCI Receptacle (NEC 25-ft Requirement)", 1.5, 55.0),
+        ServiceItem(62, "Receptáculos e interruptores", "Instalación de interruptor temporizador o astronómico", "Programmable or Astronomical Timer Switch Installation", 1.25, 58.0),
 
         // === 2. Iluminación y ventilación (Originales + Nuevos) ===
         ServiceItem(10, "Iluminación y ventilación", "Instalación de ventilador de techo (con caja existente)", "Ceiling Fan Replacement (Existing Box)", 1.25, 20.0),
@@ -41,6 +42,9 @@ object ServiceCatalog {
         ServiceItem(43, "Iluminación y ventilación", "Tira LED indirecta en techo (Cove / Tray Ceiling)", "Tray Ceiling Indirect LED Strip & Driver Setup", 3.0, 115.0),
         ServiceItem(44, "Iluminación y ventilación", "Iluminación exterior en aleros / fachada (Soffit Lights x4)", "Exterior Soffit Recessed LED Lights (4-Pack)", 3.0, 110.0),
         ServiceItem(45, "Iluminación y ventilación", "Iluminación de paisaje de bajo voltaje (Transformador + 6 luces)", "Low-Voltage Landscape Lighting (Transformer + 6 Lights)", 3.5, 210.0),
+        ServiceItem(66, "Iluminación y ventilación", "Luces LED de paso o zócalo en escaleras y pasillos", "Stair & Toe-Kick LED Step Lights Installation", 2.5, 95.0),
+        ServiceItem(65, "Iluminación y ventilación", "Instalación de lámpara colgante o araña pesada", "Heavy Chandelier / Statement Pendant Installation", 2.5, 65.0),
+        ServiceItem(64, "Iluminación y ventilación", "Iluminación LED de acento en nichos, repisas o vitrinas", "Accent LED Lighting for Niches, Shelves or Display Cases", 2.0, 75.0),
 
         // === 3. Circuitos nuevos, Mini-Splits y A/C (Originales + Nuevos) ===
         ServiceItem(19, "Circuitos nuevos", "Circuito dedicado 120V/20A para electrodoméstico o garaje", "Dedicated 120V/20A Appliance or Garage Circuit", 2.25, 90.0),
@@ -60,6 +64,9 @@ object ServiceCatalog {
         ServiceItem(51, "Circuitos nuevos", "Circuito dedicado 240V para calentador sin tanque (Tankless Water Heater)", "Dedicated 240V Tankless Water Heater Circuit(s)", 4.0, 230.0),
         ServiceItem(52, "Circuitos nuevos", "Circuito dedicado para motor de portón eléctrico (Gate Motor)", "Automatic Driveway Gate Motor Power Circuit", 3.5, 185.0),
         ServiceItem(53, "Circuitos nuevos", "Zanja y cableado subterráneo UF-B / PVC (hasta 50 pies)", "Underground Trenching & UF-B / PVC Feeder (up to 50 ft)", 4.5, 190.0),
+        ServiceItem(68, "Circuitos nuevos", "Circuito dedicado para bomba de pozo, achique o filtración", "Dedicated Circuit for Well, Sump or Filtration Pump", 2.75, 145.0),
+        ServiceItem(67, "Circuitos nuevos", "Reparación o reemplazo de tubería / conduit dañado", "Damaged Conduit Section Repair or Replacement", 1.75, 55.0),
+        ServiceItem(63, "Circuitos nuevos", "Circuito y conexión de termostato inteligente / relé HVAC", "Smart Thermostat / HVAC Control Relay & Wiring", 1.75, 85.0),
 
         // === 4. Paneles, protección y diagnóstico (Originales + Nuevos) ===
         ServiceItem(28, "Paneles, protección y diagnóstico", "Actualización de panel eléctrico principal a 200A", "200A Main Service Panel Upgrade", 6.5, 480.0),
@@ -79,5 +86,6 @@ object ServiceCatalog {
         ServiceItem(59, "Paneles, protección y diagnóstico", "Transfer switch manual completo y caja de entrada para generador", "Manual Generator Transfer Switch & Inlet Box", 4.5, 340.0),
         ServiceItem(60, "Paneles, protección y diagnóstico", "Reemplazo de base de medidor (Meter Can) y acometida", "Meter Base & Service Entrance Riser Replacement", 5.0, 380.0),
         ServiceItem(61, "Paneles, protección y diagnóstico", "Inspección eléctrica de 4 puntos para seguro (4-Point Inspection)", "4-Point Electrical Safety & Insurance Inspection", 1.5, 15.0)
+        ServiceItem(69, "Paneles, protección y diagnóstico", "Instalación de interruptor de corte de emergencia (Shunt Trip / Shut-Off)", "Emergency Shut-Off Switch / Shunt-Trip Installation", 2.0, 110.0),
     )
 }
