@@ -6779,17 +6779,17 @@ fun ToolsScreen(
             )
 
             Card(Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                     Row(
                         Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Icon(Icons.Filled.SettingsInputComponent, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Icon(Icons.Filled.SettingsInputComponent, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
                             Text(
                                 tr(lang, "Mixed-Gauge Conduit Fill", "Llenado Tubería Cables Mezclados"),
-                                style = MaterialTheme.typography.titleSmall,
+                                style = MaterialTheme.typography.labelLarge,
                                 fontWeight = FontWeight.Bold
                             )
                         }
@@ -6802,7 +6802,7 @@ fun ToolsScreen(
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.Bold,
                                 color = if (proPreviewUnlocked) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                             )
                         }
                     }
@@ -6822,69 +6822,70 @@ fun ToolsScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             listOf("1/2\"", "3/4\"", "1\"", "1-1/4\"", "1-1/2\"", "2\"").forEach { sz ->
                                 FilterChip(
                                     selected = mixedPipeSize == sz,
                                     onClick = { mixedPipeSize = sz },
-                                    label = { Text(sz, style = MaterialTheme.typography.labelSmall) }
+                                    label = { Text(sz, style = MaterialTheme.typography.labelSmall) },
+                                    modifier = Modifier.height(30.dp)
                                 )
                             }
                         }
 
-                        // Wire Group A
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
                             OutlinedButton(
                                 onClick = { gaugeAIdx = (gaugeAIdx + 1) % NecConduitTables.wireGauges.size },
-                                modifier = Modifier.weight(1.3f),
-                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+                                modifier = Modifier.weight(1.25f).height(36.dp),
+                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp)
                             ) {
                                 Text("A: ${wA.gauge}", maxLines = 1, style = MaterialTheme.typography.labelSmall)
                             }
                             OutlinedTextField(
                                 value = countAStr,
                                 onValueChange = { countAStr = it.filter { c -> c.isDigit() }.take(2) },
-                                label = { Text(tr(lang, "Qty A", "Cant. A")) },
+                                label = { Text(tr(lang, "Qty A", "Cant. A"), style = MaterialTheme.typography.labelSmall) },
                                 modifier = Modifier.weight(1f),
+                                textStyle = MaterialTheme.typography.bodySmall,
                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                                 singleLine = true
                             )
                         }
 
-                        // Wire Group B
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
                             OutlinedButton(
                                 onClick = { gaugeBIdx = (gaugeBIdx + 1) % NecConduitTables.wireGauges.size },
-                                modifier = Modifier.weight(1.3f),
-                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+                                modifier = Modifier.weight(1.25f).height(36.dp),
+                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp)
                             ) {
                                 Text("B: ${wB.gauge}", maxLines = 1, style = MaterialTheme.typography.labelSmall)
                             }
                             OutlinedTextField(
                                 value = countBStr,
                                 onValueChange = { countBStr = it.filter { c -> c.isDigit() }.take(2) },
-                                label = { Text(tr(lang, "Qty B", "Cant. B")) },
+                                label = { Text(tr(lang, "Qty B", "Cant. B"), style = MaterialTheme.typography.labelSmall) },
                                 modifier = Modifier.weight(1f),
+                                textStyle = MaterialTheme.typography.bodySmall,
                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                                 singleLine = true
                             )
                         }
 
-                        // Wire Group C
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
                             OutlinedButton(
                                 onClick = { gaugeCIdx = (gaugeCIdx + 1) % NecConduitTables.wireGauges.size },
-                                modifier = Modifier.weight(1.3f),
-                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+                                modifier = Modifier.weight(1.25f).height(36.dp),
+                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp)
                             ) {
                                 Text("C: ${wC.gauge}", maxLines = 1, style = MaterialTheme.typography.labelSmall)
                             }
                             OutlinedTextField(
                                 value = countCStr,
                                 onValueChange = { countCStr = it.filter { c -> c.isDigit() }.take(2) },
-                                label = { Text(tr(lang, "Qty C", "Cant. C")) },
+                                label = { Text(tr(lang, "Qty C", "Cant. C"), style = MaterialTheme.typography.labelSmall) },
                                 modifier = Modifier.weight(1f),
+                                textStyle = MaterialTheme.typography.bodySmall,
                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                                 singleLine = true
                             )
@@ -6895,7 +6896,7 @@ fun ToolsScreen(
                             shape = RoundedCornerShape(8.dp),
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Column(Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                 Text(
                                     text = if (mixedFits) {
                                         tr(
@@ -6910,17 +6911,17 @@ fun ToolsScreen(
                                             "Excede en $mixedPipeSize (${"%.1f".format(Locale.US, mixedFillPct)}%) → Usar $mixedSuggestedPipe"
                                         )
                                     },
-                                    style = MaterialTheme.typography.bodyMedium,
+                                    style = MaterialTheme.typography.bodySmall,
                                     fontWeight = FontWeight.Bold,
                                     color = if (mixedFits) MaterialTheme.colorScheme.secondary else Color(0xFFD32F2F)
                                 )
                                 Text(
                                     text = tr(
                                         lang,
-                                        "Min pipe for mix: $mixedSuggestedPipe · Area: ${"%.3f".format(Locale.US, combinedAreaSqIn)} in²",
-                                        "Tubo mín. para mezcla: $mixedSuggestedPipe · Área: ${"%.3f".format(Locale.US, combinedAreaSqIn)} in²"
+                                        "Min pipe: $mixedSuggestedPipe · Area: ${"%.3f".format(Locale.US, combinedAreaSqIn)} in²",
+                                        "Tubo mín.: $mixedSuggestedPipe · Área: ${"%.3f".format(Locale.US, combinedAreaSqIn)} in²"
                                     ),
-                                    style = MaterialTheme.typography.bodySmall,
+                                    style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
@@ -6945,11 +6946,12 @@ fun ToolsScreen(
                                     Toast.LENGTH_SHORT
                                 ).show()
                             },
-                            modifier = Modifier.fillMaxWidth()
+                            modifier = Modifier.fillMaxWidth().height(36.dp),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
                         ) {
-                            Icon(Icons.Filled.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text(tr(lang, "Copy Mixed Fill Note", "Copiar Cálculo Mixto"))
+                            Icon(Icons.Filled.ContentCopy, contentDescription = null, modifier = Modifier.size(14.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text(tr(lang, "Copy Mixed Fill Note", "Copiar Cálculo Mixto"), style = MaterialTheme.typography.labelSmall)
                         }
                     }
                 }
