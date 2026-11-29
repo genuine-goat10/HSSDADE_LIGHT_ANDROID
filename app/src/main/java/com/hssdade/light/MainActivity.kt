@@ -5921,6 +5921,185 @@ fun ToolsScreen(
                     )
                 }
             }
+
+            Card(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Icon(Icons.Filled.SettingsInputComponent, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
+                            Text(
+                                tr(lang, "Mixed-Gauge Conduit Fill", "Llenado Tubería Cables Mezclados"),
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        Surface(
+                            color = if (proPreviewUnlocked) Color(0xFF2D8A78).copy(alpha = 0.2f) else MaterialTheme.colorScheme.secondaryContainer,
+                            shape = RoundedCornerShape(6.dp)
+                        ) {
+                            Text(
+                                text = if (proPreviewUnlocked) tr(lang, "PRO UNLOCKED", "PRO ACTIVO") else "PRO",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = if (proPreviewUnlocked) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
+
+                    if (!proPreviewUnlocked) {
+                        Text(
+                            tr(
+                                lang,
+                                "Unlock mixed wire gauge calculations (#12 + #10 + #8 in one conduit) and minimum pipe sizing.",
+                                "Activa el Plan Pro para combinar distintos calibres en un mismo tubo y verificar el diámetro mínimo recomendado."
+                            ),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    } else {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            listOf("1/2\"", "3/4\"", "1\"", "1-1/4\"", "1-1/2\"", "2\"").forEach { sz ->
+                                FilterChip(
+                                    selected = mixedPipeSize == sz,
+                                    onClick = { mixedPipeSize = sz },
+                                    label = { Text(sz, style = MaterialTheme.typography.labelSmall) },
+                                    modifier = Modifier.height(30.dp)
+                                )
+                            }
+                        }
+
+                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                            OutlinedButton(
+                                onClick = { gaugeAIdx = (gaugeAIdx + 1) % NecConduitTables.wireGauges.size },
+                                modifier = Modifier.weight(1.25f).height(36.dp),
+                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp)
+                            ) {
+                                Text("A: ${wA.gauge}", maxLines = 1, style = MaterialTheme.typography.labelSmall)
+                            }
+                            OutlinedTextField(
+                                value = countAStr,
+                                onValueChange = { countAStr = it.filter { c -> c.isDigit() }.take(2) },
+                                label = { Text(tr(lang, "Qty A", "Cant. A"), style = MaterialTheme.typography.labelSmall) },
+                                modifier = Modifier.weight(1f),
+                                textStyle = MaterialTheme.typography.bodySmall,
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                singleLine = true
+                            )
+                        }
+
+                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                            OutlinedButton(
+                                onClick = { gaugeBIdx = (gaugeBIdx + 1) % NecConduitTables.wireGauges.size },
+                                modifier = Modifier.weight(1.25f).height(36.dp),
+                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp)
+                            ) {
+                                Text("B: ${wB.gauge}", maxLines = 1, style = MaterialTheme.typography.labelSmall)
+                            }
+                            OutlinedTextField(
+                                value = countBStr,
+                                onValueChange = { countBStr = it.filter { c -> c.isDigit() }.take(2) },
+                                label = { Text(tr(lang, "Qty B", "Cant. B"), style = MaterialTheme.typography.labelSmall) },
+                                modifier = Modifier.weight(1f),
+                                textStyle = MaterialTheme.typography.bodySmall,
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                singleLine = true
+                            )
+                        }
+
+                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                            OutlinedButton(
+                                onClick = { gaugeCIdx = (gaugeCIdx + 1) % NecConduitTables.wireGauges.size },
+                                modifier = Modifier.weight(1.25f).height(36.dp),
+                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp)
+                            ) {
+                                Text("C: ${wC.gauge}", maxLines = 1, style = MaterialTheme.typography.labelSmall)
+                            }
+                            OutlinedTextField(
+                                value = countCStr,
+                                onValueChange = { countCStr = it.filter { c -> c.isDigit() }.take(2) },
+                                label = { Text(tr(lang, "Qty C", "Cant. C"), style = MaterialTheme.typography.labelSmall) },
+                                modifier = Modifier.weight(1f),
+                                textStyle = MaterialTheme.typography.bodySmall,
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                singleLine = true
+                            )
+                        }
+
+                        Surface(
+                            color = if (mixedFits) Color(0xFF2D8A78).copy(alpha = 0.15f) else Color(0xFFB3261E).copy(alpha = 0.16f),
+                            shape = RoundedCornerShape(8.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    text = if (mixedFits) {
+                                        tr(
+                                            lang,
+                                            "Fits $mixedPipeSize (${"%.1f".format(Locale.US, mixedFillPct)}% fill · $totalMixedWires wires)",
+                                            "Cabe en $mixedPipeSize (${"%.1f".format(Locale.US, mixedFillPct)}% llenado · $totalMixedWires cables)"
+                                        )
+                                    } else {
+                                        tr(
+                                            lang,
+                                            "Over limit in $mixedPipeSize (${"%.1f".format(Locale.US, mixedFillPct)}%) → Use $mixedSuggestedPipe",
+                                            "Excede en $mixedPipeSize (${"%.1f".format(Locale.US, mixedFillPct)}%) → Usar $mixedSuggestedPipe"
+                                        )
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (mixedFits) MaterialTheme.colorScheme.secondary else Color(0xFFD32F2F)
+                                )
+                                Text(
+                                    text = tr(
+                                        lang,
+                                        "Min pipe: $mixedSuggestedPipe · Area: ${"%.3f".format(Locale.US, combinedAreaSqIn)} in²",
+                                        "Tubo mín.: $mixedSuggestedPipe · Área: ${"%.3f".format(Locale.US, combinedAreaSqIn)} in²"
+                                    ),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+
+                        OutlinedButton(
+                            onClick = {
+                                val parts = buildList {
+                                    if (nA > 0) add("$nA× ${wA.gauge}")
+                                    if (nB > 0) add("$nB× ${wB.gauge}")
+                                    if (nC > 0) add("$nC× ${wC.gauge}")
+                                }.joinToString(" + ").ifBlank { "0 wires" }
+                                val summary = if (lang == "es") {
+                                    "Llenado mixto en $mixedPipeSize: $parts (${"%.1f".format(Locale.US, mixedFillPct)}%, mín. $mixedSuggestedPipe)."
+                                } else {
+                                    "Mixed fill in $mixedPipeSize: $parts (${"%.1f".format(Locale.US, mixedFillPct)}%, min $mixedSuggestedPipe)."
+                                }
+                                clipboard.setText(AnnotatedString(summary))
+                                Toast.makeText(
+                                    context,
+                                    tr(lang, "Mixed conduit summary copied", "Resumen de tubería mixta copiado"),
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            },
+                            modifier = Modifier.fillMaxWidth().height(36.dp),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                        ) {
+                            Icon(Icons.Filled.ContentCopy, contentDescription = null, modifier = Modifier.size(14.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text(tr(lang, "Copy Mixed Fill Note", "Copiar Cálculo Mixto"), style = MaterialTheme.typography.labelSmall)
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -6294,6 +6473,8 @@ fun ToolsScreen(
                         }
                     }
                 }
+            }
+
 // Pro Feature #4: Automatic Blueprint / Floor Plan Image Take-Off
             data class AutoPlanTakeOff(
                 val outlets: Int,
@@ -6644,6 +6825,64 @@ fun ToolsScreen(
                             Button(
                                 onClick = {
                                     val draft = loadNewQuoteDraft(context)
+
+                                    fun pickCatalogId(vararg keywords: String): Int? {
+                                        val lowerKw = keywords.map { it.lowercase() }
+                                        return ServiceCatalog.all.firstOrNull { svc ->
+                                            val hay = "${svc.nameEn} ${svc.nameEs} ${svc.category}".lowercase()
+                                            lowerKw.any { kw -> hay.contains(kw) }
+                                        }?.id
+                                    }
+
+                                    val autoQtyMap = mutableMapOf<Int, Int>()
+                                    val autoHrsMap = mutableMapOf<Int, Double>()
+                                    val autoMatMap = mutableMapOf<Int, Double>()
+                                    val autoAdjMap = mutableMapOf<Int, Double>()
+
+                                    fun addServiceUnits(svcId: Int?, count: Int) {
+                                        if (svcId == null || count <= 0) return
+                                        val svcObj = ServiceCatalog.all.find { it.id == svcId } ?: return
+                                        val prev = autoQtyMap[svcId] ?: 0
+                                        val nextTotal = (prev + count).coerceAtMost(99)
+                                        autoQtyMap[svcId] = nextTotal
+                                        autoHrsMap[svcId] = svcObj.hours
+                                        autoMatMap[svcId] = svcObj.materials
+                                        autoAdjMap[svcId] = 0.0
+                                    }
+
+                                    if (nOutlets > 0) {
+                                        val gfciCount = (nOutlets / 4).coerceAtLeast(1).coerceAtMost(nOutlets)
+                                        val stdOutletCount = (nOutlets - gfciCount).coerceAtLeast(0)
+                                        val outletId = pickCatalogId("outlet", "receptacle", "toma", "tomacorriente")
+                                        val gfciId = pickCatalogId("gfci", "diferencial") ?: outletId
+                                        if (stdOutletCount > 0) addServiceUnits(outletId, stdOutletCount)
+                                        if (gfciCount > 0) addServiceUnits(gfciId, gfciCount)
+                                    }
+
+                                    if (nLights > 0) {
+                                        val fanCount = if (nLights >= 4) (nLights / 5).coerceAtLeast(1) else 0
+                                        val lightCount = (nLights - fanCount).coerceAtLeast(1)
+                                        val lightId = pickCatalogId("recessed", "light", "luminaria", "luz", "iluminaci")
+                                        val fanId = pickCatalogId("ceiling fan", "ventilador", "fan")
+                                        addServiceUnits(lightId, lightCount)
+                                        if (fanCount > 0 && fanId != null) addServiceUnits(fanId, fanCount)
+                                    }
+
+                                    if (nCircuits > 0) {
+                                        val circuitId = pickCatalogId("dedicated circuit", "circuit", "breaker", "circuito")
+                                        addServiceUnits(circuitId, nCircuits)
+                                    }
+
+                                    if (planType == "commercial") {
+                                        val panelId = pickCatalogId("panel", "subpanel", "breaker")
+                                        addServiceUnits(panelId, 1)
+                                    }
+
+                                    val autoSelectedList = ServiceCatalog.all.mapNotNull { svc ->
+                                        val c = autoQtyMap[svc.id] ?: 0
+                                        if (c > 0) svc to c else null
+                                    }
+
                                     val summaryText = if (lang == "es") {
                                         "Plano auto ($planType): $nOutlets tomas, $nLights luces/vent., $nCircuits circuitos, ${sqFtVal.toInt()} pies² (~${formatQuarterHoursLabel(estPlanHours)}h)"
                                     } else {
@@ -6651,8 +6890,14 @@ fun ToolsScreen(
                                     }
                                     val prevNotes = draft?.optString("notes", "").orEmpty()
                                     val mergedNotes = listOfNotNull(prevNotes.takeIf { it.isNotBlank() }, summaryText).joinToString(" · ")
-                                    val prevExtra = draft?.optString("extraMaterials", "0")?.toDoubleOrNull() ?: 0.0
-                                    val newExtra = prevExtra + estPlanMaterials
+
+                                    val (genDescEs, genDescEn) = buildSmartDescriptions(
+                                        selectedServicesWithQty = autoSelectedList,
+                                        currentEs = draft?.optString("descEs", "").orEmpty(),
+                                        currentEn = draft?.optString("descEn", "").orEmpty(),
+                                        notes = mergedNotes
+                                    )
+
                                     val photosList = buildList {
                                         draft?.optString("photoUris", "")?.split("|")?.filter { it.isNotBlank() && File(it).exists() }?.let { addAll(it) }
                                         if (planPhotoPath.isNotBlank() && File(planPhotoPath).exists() && !contains(planPhotoPath)) {
@@ -6666,21 +6911,25 @@ fun ToolsScreen(
                                         clientPhone = draft?.optString("clientPhone", "").orEmpty(),
                                         clientEmail = draft?.optString("clientEmail", "").orEmpty(),
                                         clientAddress = draft?.optString("clientAddress", "").orEmpty(),
-                                        selectedQuantities = emptyMap(),
-                                        selectedHours = emptyMap(),
-                                        selectedMaterials = emptyMap(),
-                                        selectedAdjustments = emptyMap(),
-                                        descEs = draft?.optString("descEs", "").orEmpty(),
-                                        descEn = draft?.optString("descEn", "").orEmpty(),
+                                        selectedQuantities = autoQtyMap,
+                                        selectedHours = autoHrsMap,
+                                        selectedMaterials = autoMatMap,
+                                        selectedAdjustments = autoAdjMap,
+                                        descEs = genDescEs,
+                                        descEn = genDescEn,
                                         notes = mergedNotes,
-                                        qty = draft?.optString("qty", "1").orEmpty().ifBlank { "1" },
-                                        extraMaterials = "%.2f".format(Locale.US, newExtra).trimEnd('0').trimEnd('.'),
+                                        qty = "1",
+                                        extraMaterials = "0",
                                         taxOrPermit = draft?.optString("taxOrPermit", "0").orEmpty().ifBlank { "0" },
                                         photoUris = photosList
                                     )
                                     Toast.makeText(
                                         context,
-                                        tr(lang, "Auto plan estimate sent to Quote", "Estimado automático enviado a Cotizar"),
+                                        tr(
+                                            lang,
+                                            "${autoSelectedList.size} services selected automatically in Quote",
+                                            "${autoSelectedList.size} servicios seleccionados automáticamente en Cotizar"
+                                        ),
                                         Toast.LENGTH_SHORT
                                     ).show()
                                     onOpenConduitModal()
@@ -6689,24 +6938,11 @@ fun ToolsScreen(
                             ) {
                                 Icon(Icons.Filled.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(6.dp))
-                                Text(tr(lang, "Auto-Fill Quote from Plan", "Enviar Estimado Auto a Cotizar"))
+                                Text(tr(lang, "Auto-Fill Quote from Plan", "Mostrar en la Cotización"))
                             }
-                        } else {
-                            Text(
-                                tr(
-                                    lang,
-                                    "Tap 'Snap Plan' or 'Load Plan' to automatically estimate from the blueprint image.",
-                                    "Toca 'Foto Plano' o 'Subir Plano' para que la app calcule el estimado automáticamente desde la imagen."
-                                ),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
                         }
                     }
                 }
-            }
-
-
             }
 
         }
@@ -6778,184 +7014,7 @@ fun ToolsScreen(
                 totalWireCount = totalMixedWires
             )
 
-            Card(Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                    Row(
-                        Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Icon(Icons.Filled.SettingsInputComponent, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
-                            Text(
-                                tr(lang, "Mixed-Gauge Conduit Fill", "Llenado Tubería Cables Mezclados"),
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
-                        Surface(
-                            color = if (proPreviewUnlocked) Color(0xFF2D8A78).copy(alpha = 0.2f) else MaterialTheme.colorScheme.secondaryContainer,
-                            shape = RoundedCornerShape(6.dp)
-                        ) {
-                            Text(
-                                text = if (proPreviewUnlocked) tr(lang, "PRO UNLOCKED", "PRO ACTIVO") else "PRO",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = if (proPreviewUnlocked) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                            )
-                        }
-                    }
 
-                    if (!proPreviewUnlocked) {
-                        Text(
-                            tr(
-                                lang,
-                                "Unlock mixed wire gauge calculations (#12 + #10 + #8 in one conduit) and minimum pipe sizing.",
-                                "Activa el Plan Pro para combinar distintos calibres en un mismo tubo y verificar el diámetro mínimo recomendado."
-                            ),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    } else {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            listOf("1/2\"", "3/4\"", "1\"", "1-1/4\"", "1-1/2\"", "2\"").forEach { sz ->
-                                FilterChip(
-                                    selected = mixedPipeSize == sz,
-                                    onClick = { mixedPipeSize = sz },
-                                    label = { Text(sz, style = MaterialTheme.typography.labelSmall) },
-                                    modifier = Modifier.height(30.dp)
-                                )
-                            }
-                        }
-
-                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-                            OutlinedButton(
-                                onClick = { gaugeAIdx = (gaugeAIdx + 1) % NecConduitTables.wireGauges.size },
-                                modifier = Modifier.weight(1.25f).height(36.dp),
-                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp)
-                            ) {
-                                Text("A: ${wA.gauge}", maxLines = 1, style = MaterialTheme.typography.labelSmall)
-                            }
-                            OutlinedTextField(
-                                value = countAStr,
-                                onValueChange = { countAStr = it.filter { c -> c.isDigit() }.take(2) },
-                                label = { Text(tr(lang, "Qty A", "Cant. A"), style = MaterialTheme.typography.labelSmall) },
-                                modifier = Modifier.weight(1f),
-                                textStyle = MaterialTheme.typography.bodySmall,
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                singleLine = true
-                            )
-                        }
-
-                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-                            OutlinedButton(
-                                onClick = { gaugeBIdx = (gaugeBIdx + 1) % NecConduitTables.wireGauges.size },
-                                modifier = Modifier.weight(1.25f).height(36.dp),
-                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp)
-                            ) {
-                                Text("B: ${wB.gauge}", maxLines = 1, style = MaterialTheme.typography.labelSmall)
-                            }
-                            OutlinedTextField(
-                                value = countBStr,
-                                onValueChange = { countBStr = it.filter { c -> c.isDigit() }.take(2) },
-                                label = { Text(tr(lang, "Qty B", "Cant. B"), style = MaterialTheme.typography.labelSmall) },
-                                modifier = Modifier.weight(1f),
-                                textStyle = MaterialTheme.typography.bodySmall,
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                singleLine = true
-                            )
-                        }
-
-                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-                            OutlinedButton(
-                                onClick = { gaugeCIdx = (gaugeCIdx + 1) % NecConduitTables.wireGauges.size },
-                                modifier = Modifier.weight(1.25f).height(36.dp),
-                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp)
-                            ) {
-                                Text("C: ${wC.gauge}", maxLines = 1, style = MaterialTheme.typography.labelSmall)
-                            }
-                            OutlinedTextField(
-                                value = countCStr,
-                                onValueChange = { countCStr = it.filter { c -> c.isDigit() }.take(2) },
-                                label = { Text(tr(lang, "Qty C", "Cant. C"), style = MaterialTheme.typography.labelSmall) },
-                                modifier = Modifier.weight(1f),
-                                textStyle = MaterialTheme.typography.bodySmall,
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                singleLine = true
-                            )
-                        }
-
-                        Surface(
-                            color = if (mixedFits) Color(0xFF2D8A78).copy(alpha = 0.15f) else Color(0xFFB3261E).copy(alpha = 0.16f),
-                            shape = RoundedCornerShape(8.dp),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Column(Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                Text(
-                                    text = if (mixedFits) {
-                                        tr(
-                                            lang,
-                                            "Fits $mixedPipeSize (${"%.1f".format(Locale.US, mixedFillPct)}% fill · $totalMixedWires wires)",
-                                            "Cabe en $mixedPipeSize (${"%.1f".format(Locale.US, mixedFillPct)}% llenado · $totalMixedWires cables)"
-                                        )
-                                    } else {
-                                        tr(
-                                            lang,
-                                            "Over limit in $mixedPipeSize (${"%.1f".format(Locale.US, mixedFillPct)}%) → Use $mixedSuggestedPipe",
-                                            "Excede en $mixedPipeSize (${"%.1f".format(Locale.US, mixedFillPct)}%) → Usar $mixedSuggestedPipe"
-                                        )
-                                    },
-                                    style = MaterialTheme.typography.bodySmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = if (mixedFits) MaterialTheme.colorScheme.secondary else Color(0xFFD32F2F)
-                                )
-                                Text(
-                                    text = tr(
-                                        lang,
-                                        "Min pipe: $mixedSuggestedPipe · Area: ${"%.3f".format(Locale.US, combinedAreaSqIn)} in²",
-                                        "Tubo mín.: $mixedSuggestedPipe · Área: ${"%.3f".format(Locale.US, combinedAreaSqIn)} in²"
-                                    ),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-
-                        OutlinedButton(
-                            onClick = {
-                                val parts = buildList {
-                                    if (nA > 0) add("$nA× ${wA.gauge}")
-                                    if (nB > 0) add("$nB× ${wB.gauge}")
-                                    if (nC > 0) add("$nC× ${wC.gauge}")
-                                }.joinToString(" + ").ifBlank { "0 wires" }
-                                val summary = if (lang == "es") {
-                                    "Llenado mixto en $mixedPipeSize: $parts (${"%.1f".format(Locale.US, mixedFillPct)}%, mín. $mixedSuggestedPipe)."
-                                } else {
-                                    "Mixed fill in $mixedPipeSize: $parts (${"%.1f".format(Locale.US, mixedFillPct)}%, min $mixedSuggestedPipe)."
-                                }
-                                clipboard.setText(AnnotatedString(summary))
-                                Toast.makeText(
-                                    context,
-                                    tr(lang, "Mixed conduit summary copied", "Resumen de tubería mixta copiado"),
-                                    Toast.LENGTH_SHORT
-                                ).show()
-                            },
-                            modifier = Modifier.fillMaxWidth().height(36.dp),
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
-                        ) {
-                            Icon(Icons.Filled.ContentCopy, contentDescription = null, modifier = Modifier.size(14.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text(tr(lang, "Copy Mixed Fill Note", "Copiar Cálculo Mixto"), style = MaterialTheme.typography.labelSmall)
-                        }
-                    }
-                }
-            }
 
 
     }
