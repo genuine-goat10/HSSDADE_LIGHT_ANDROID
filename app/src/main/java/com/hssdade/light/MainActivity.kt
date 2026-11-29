@@ -3830,6 +3830,9 @@ fun QuoteScreen(
                         adjustmentTextInputs[id] = if (adjVal != 0.0) {
                             "%.2f".format(Locale.US, adjVal).trimEnd('0').trimEnd('.')
                         } else ""
+                        if (!expandedServiceIds.contains(id)) {
+                            expandedServiceIds.add(id)
+                        }
                     }
                 }
 
@@ -6627,6 +6630,8 @@ fun ToolsScreen(
             var planScanSummaryEn by remember { mutableStateOf("") }
             var planScanSummaryEs by remember { mutableStateOf("") }
             var pendingPlanCameraFile by remember { mutableStateOf<File?>(null) }
+            var includeEstMaterials by remember { mutableStateOf(true) }
+            var includeTemplateTerms by remember { mutableStateOf(true) }
 
             fun runAutoPlanTakeOff(path: String, mode: String) {
                 if (path.isBlank() || !File(path).exists()) return
@@ -6837,7 +6842,7 @@ fun ToolsScreen(
                                 shape = RoundedCornerShape(8.dp),
                                 modifier = Modifier.fillMaxWidth()
                             ) {
-                                Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                     Text(
                                         text = if (lang == "es") planScanSummaryEs else planScanSummaryEn,
                                         style = MaterialTheme.typography.labelSmall,
@@ -6854,15 +6859,119 @@ fun ToolsScreen(
                                         fontWeight = FontWeight.Bold,
                                         color = MaterialTheme.colorScheme.primary
                                     )
-                                    Text(
-                                        text = tr(
-                                            lang,
-                                            "Auto take-off: $nOutlets outlets, $nLights lights/fans, $nCircuits circuits (${sqFtVal.toInt()} sq ft).",
-                                            "Cálculo automático: $nOutlets tomas, $nLights luces/ventiladores, $nCircuits circuitos (${sqFtVal.toInt()} pies²)."
-                                        ),
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
+
+                                    // Suggestion 1: Fine-tuning `-` / `+` controls before sending to Quote
+                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        Surface(
+                                            color = MaterialTheme.colorScheme.surface,
+                                            shape = RoundedCornerShape(8.dp),
+                                            modifier = Modifier.weight(1f)
+                                        ) {
+                                            Column(Modifier.padding(6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                                                Text(tr(lang, "Outlets", "Tomas"), style = MaterialTheme.typography.labelSmall)
+                                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                                    IconButton(
+                                                        onClick = { planOutletsStr = (nOutlets - 1).coerceAtLeast(0).toString() },
+                                                        modifier = Modifier.size(24.dp)
+                                                    ) { Icon(Icons.Filled.Remove, contentDescription = null, modifier = Modifier.size(14.dp)) }
+                                                    Text("$nOutlets", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodySmall)
+                                                    IconButton(
+                                                        onClick = { planOutletsStr = (nOutlets + 1).coerceAtMost(99).toString() },
+                                                        modifier = Modifier.size(24.dp)
+                                                    ) { Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(14.dp)) }
+                                                }
+                                            }
+                                        }
+                                        Surface(
+                                            color = MaterialTheme.colorScheme.surface,
+                                            shape = RoundedCornerShape(8.dp),
+                                            modifier = Modifier.weight(1f)
+                                        ) {
+                                            Column(Modifier.padding(6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                                                Text(tr(lang, "Lights/Fans", "Luces/Vent."), style = MaterialTheme.typography.labelSmall)
+                                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                                    IconButton(
+                                                        onClick = { planLightsStr = (nLights - 1).coerceAtLeast(0).toString() },
+                                                        modifier = Modifier.size(24.dp)
+                                                    ) { Icon(Icons.Filled.Remove, contentDescription = null, modifier = Modifier.size(14.dp)) }
+                                                    Text("$nLights", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodySmall)
+                                                    IconButton(
+                                                        onClick = { planLightsStr = (nLights + 1).coerceAtMost(99).toString() },
+                                                        modifier = Modifier.size(24.dp)
+                                                    ) { Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(14.dp)) }
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        Surface(
+                                            color = MaterialTheme.colorScheme.surface,
+                                            shape = RoundedCornerShape(8.dp),
+                                            modifier = Modifier.weight(1f)
+                                        ) {
+                                            Column(Modifier.padding(6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                                                Text(tr(lang, "Circuits", "Circuitos"), style = MaterialTheme.typography.labelSmall)
+                                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                                    IconButton(
+                                                        onClick = { planCircuitsStr = (nCircuits - 1).coerceAtLeast(0).toString() },
+                                                        modifier = Modifier.size(24.dp)
+                                                    ) { Icon(Icons.Filled.Remove, contentDescription = null, modifier = Modifier.size(14.dp)) }
+                                                    Text("$nCircuits", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodySmall)
+                                                    IconButton(
+                                                        onClick = { planCircuitsStr = (nCircuits + 1).coerceAtMost(40).toString() },
+                                                        modifier = Modifier.size(24.dp)
+                                                    ) { Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(14.dp)) }
+                                                }
+                                            }
+                                        }
+                                        Surface(
+                                            color = MaterialTheme.colorScheme.surface,
+                                            shape = RoundedCornerShape(8.dp),
+                                            modifier = Modifier.weight(1f)
+                                        ) {
+                                            Column(Modifier.padding(6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                                                Text(tr(lang, "Area (sq ft)", "Área (pies²)"), style = MaterialTheme.typography.labelSmall)
+                                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                                    IconButton(
+                                                        onClick = { planSqFtStr = (sqFtVal.toInt() - 100).coerceAtLeast(0).toString() },
+                                                        modifier = Modifier.size(24.dp)
+                                                    ) { Icon(Icons.Filled.Remove, contentDescription = null, modifier = Modifier.size(14.dp)) }
+                                                    Text("${sqFtVal.toInt()}", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodySmall)
+                                                    IconButton(
+                                                        onClick = { planSqFtStr = (sqFtVal.toInt() + 100).coerceAtMost(20000).toString() },
+                                                        modifier = Modifier.size(24.dp)
+                                                    ) { Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(14.dp)) }
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    // Suggestion 3: Toggle calculated materials & commercial PDF terms when sending to Quote
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Checkbox(
+                                            checked = includeEstMaterials,
+                                            onCheckedChange = { includeEstMaterials = it },
+                                            modifier = Modifier.size(28.dp)
+                                        )
+                                        Spacer(Modifier.width(4.dp))
+                                        Text(
+                                            tr(lang, "Preload est. materials (${planMoney.format(estPlanMaterials)})", "Precargar material est. (${planMoney.format(estPlanMaterials)})"),
+                                            style = MaterialTheme.typography.labelSmall
+                                        )
+                                    }
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Checkbox(
+                                            checked = includeTemplateTerms,
+                                            onCheckedChange = { includeTemplateTerms = it },
+                                            modifier = Modifier.size(28.dp)
+                                        )
+                                        Spacer(Modifier.width(4.dp))
+                                        Text(
+                                            tr(lang, "Include Pro PDF template terms", "Incluir términos de plantilla PDF Pro"),
+                                            style = MaterialTheme.typography.labelSmall
+                                        )
+                                    }
                                 }
                             }
 
@@ -6912,14 +7021,24 @@ fun ToolsScreen(
                                         if (fanCount > 0 && fanId != null) addServiceUnits(fanId, fanCount)
                                     }
 
+                                    // Suggestion 2: More accurate circuit & load mapping
                                     if (nCircuits > 0) {
-                                        val circuitId = pickCatalogId("dedicated circuit", "circuit", "breaker", "circuito")
-                                        addServiceUnits(circuitId, nCircuits)
-                                    }
-
-                                    if (planType == "commercial") {
-                                        val panelId = pickCatalogId("panel", "subpanel", "breaker")
-                                        addServiceUnits(panelId, 1)
+                                        val dedicatedId = pickCatalogId("dedicated circuit", "circuito dedicado", "circuit", "circuito")
+                                        val breakerId = pickCatalogId("breaker", "interruptor termomagn", "subpanel", "panel")
+                                        if (planType == "commercial") {
+                                            val commBreakers = (nCircuits / 2).coerceAtLeast(1)
+                                            val commCircuits = (nCircuits - commBreakers).coerceAtLeast(1)
+                                            addServiceUnits(dedicatedId, commCircuits)
+                                            addServiceUnits(breakerId ?: dedicatedId, commBreakers)
+                                            val panelId = pickCatalogId("subpanel", "panel")
+                                            addServiceUnits(panelId, 1)
+                                        } else if (planType == "remodel" && nCircuits >= 4) {
+                                            val extraBreakers = (nCircuits / 3).coerceAtLeast(1)
+                                            addServiceUnits(dedicatedId, (nCircuits - extraBreakers).coerceAtLeast(1))
+                                            addServiceUnits(breakerId ?: dedicatedId, extraBreakers)
+                                        } else {
+                                            addServiceUnits(dedicatedId ?: breakerId, nCircuits)
+                                        }
                                     }
 
                                     val autoSelectedList = ServiceCatalog.all.mapNotNull { svc ->
@@ -6932,8 +7051,17 @@ fun ToolsScreen(
                                     } else {
                                         "Auto plan ($planType): $nOutlets outlets, $nLights lights/fans, $nCircuits circuits, ${sqFtVal.toInt()} sq ft (~${formatQuarterHoursLabel(estPlanHours)}h)"
                                     }
+                                    val templateClause = if (includeTemplateTerms) {
+                                        val days = ProPlanManager.getValidityDays(context)
+                                        val terms = if (lang == "es") ProPlanManager.getCustomTermsEs(context) else ProPlanManager.getCustomTermsEn(context)
+                                        if (lang == "es") "Vigencia: $days días · $terms" else "Valid for: $days days · $terms"
+                                    } else null
                                     val prevNotes = draft?.optString("notes", "").orEmpty()
-                                    val mergedNotes = listOfNotNull(prevNotes.takeIf { it.isNotBlank() }, summaryText).joinToString(" · ")
+                                    val mergedNotes = listOfNotNull(
+                                        prevNotes.takeIf { it.isNotBlank() },
+                                        summaryText,
+                                        templateClause
+                                    ).joinToString(" · ")
 
                                     val (genDescEs, genDescEn) = buildSmartDescriptions(
                                         selectedServicesWithQty = autoSelectedList,
@@ -6949,6 +7077,10 @@ fun ToolsScreen(
                                         }
                                     }.take(6)
 
+                                    val extraMatStr = if (includeEstMaterials && estPlanMaterials > 0.0) {
+                                        "%.2f".format(Locale.US, estPlanMaterials).trimEnd('0').trimEnd('.')
+                                    } else "0"
+
                                     saveNewQuoteDraft(
                                         context = context,
                                         client = draft?.optString("client", "").orEmpty(),
@@ -6963,7 +7095,7 @@ fun ToolsScreen(
                                         descEn = genDescEn,
                                         notes = mergedNotes,
                                         qty = "1",
-                                        extraMaterials = "0",
+                                        extraMaterials = extraMatStr,
                                         taxOrPermit = draft?.optString("taxOrPermit", "0").orEmpty().ifBlank { "0" },
                                         photoUris = photosList
                                     )
