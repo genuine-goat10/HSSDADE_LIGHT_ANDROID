@@ -5773,6 +5773,50 @@ fun ToolsScreen(
         )
     }
 
+    // Pro Feature #3: Mixed-Gauge Conduit Fill Calculator
+    var mixedPipeSize by remember { mutableStateOf("3/4\"") }
+    var gaugeAIdx by remember { mutableStateOf(1) } // #12 AWG
+    var countAStr by remember { mutableStateOf("4") }
+    var gaugeBIdx by remember { mutableStateOf(2) } // #10 AWG
+    var countBStr by remember { mutableStateOf("2") }
+    var gaugeCIdx by remember { mutableStateOf(3) } // #8 AWG
+    var countCStr by remember { mutableStateOf("0") }
+
+    val activeConduitSpec = NecConduitTables.conduits.firstOrNull() ?: NecConduitTables.conduits[0]
+    val mixedPipeSizes = remember(activeConduitSpec) { activeConduitSpec.areas40Pct.keys.toList() }
+    LaunchedEffect(mixedPipeSizes) {
+        if (mixedPipeSize !in mixedPipeSizes && mixedPipeSizes.isNotEmpty()) {
+            mixedPipeSize = mixedPipeSizes[1.coerceAtMost(mixedPipeSizes.lastIndex)]
+        }
+    }
+
+    val wA = NecConduitTables.wireGauges.getOrElse(gaugeAIdx) { NecConduitTables.wireGauges[1] }
+    val wB = NecConduitTables.wireGauges.getOrElse(gaugeBIdx) { NecConduitTables.wireGauges[2] }
+    val wC = NecConduitTables.wireGauges.getOrElse(gaugeCIdx) { NecConduitTables.wireGauges[3] }
+
+    val nA = (countAStr.toIntOrNull() ?: 0).coerceAtLeast(0)
+    val nB = (countBStr.toIntOrNull() ?: 0).coerceAtLeast(0)
+    val nC = (countCStr.toIntOrNull() ?: 0).coerceAtLeast(0)
+    val totalMixedWires = nA + nB + nC
+
+    val combinedAreaSqIn = (nA * wA.areaThhnSqIn) + (nB * wB.areaThhnSqIn) + (nC * wC.areaThhnSqIn)
+    val pipeArea40 = activeConduitSpec.areas40Pct[mixedPipeSize] ?: 0.213
+    val pipeArea100 = pipeArea40 / 0.40
+    val allowedPctMixed = when (totalMixedWires) {
+        0 -> 0.40
+        1 -> 0.53
+        2 -> 0.31
+        else -> 0.40
+    }
+    val maxAllowedMixedArea = pipeArea100 * allowedPctMixed
+    val mixedFillPct = if (pipeArea100 > 0.0) (combinedAreaSqIn / pipeArea100) * 100.0 else 0.0
+    val mixedFits = combinedAreaSqIn <= maxAllowedMixedArea + 1e-6
+    val mixedSuggestedPipe = NecConduitTables.recommendedConduitSize(
+        conduit = activeConduitSpec,
+        totalWireAreaSqIn = combinedAreaSqIn,
+        totalWireCount = totalMixedWires
+    )
+
     val fieldToolsCol: @Composable () -> Unit = {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text(
@@ -6970,49 +7014,6 @@ fun ToolsScreen(
             monetizationRoadmapCol()
         }
 
-            // Pro Feature #3: Mixed-Gauge Conduit Fill Calculator
-            var mixedPipeSize by remember { mutableStateOf("3/4\"") }
-            var gaugeAIdx by remember { mutableStateOf(1) } // #12 AWG
-            var countAStr by remember { mutableStateOf("4") }
-            var gaugeBIdx by remember { mutableStateOf(2) } // #10 AWG
-            var countBStr by remember { mutableStateOf("2") }
-            var gaugeCIdx by remember { mutableStateOf(3) } // #8 AWG
-            var countCStr by remember { mutableStateOf("0") }
-
-            val activeConduitSpec = NecConduitTables.conduits.firstOrNull() ?: NecConduitTables.conduits[0]
-            val mixedPipeSizes = remember(activeConduitSpec) { activeConduitSpec.areas40Pct.keys.toList() }
-            LaunchedEffect(mixedPipeSizes) {
-                if (mixedPipeSize !in mixedPipeSizes && mixedPipeSizes.isNotEmpty()) {
-                    mixedPipeSize = mixedPipeSizes[1.coerceAtMost(mixedPipeSizes.lastIndex)]
-                }
-            }
-
-            val wA = NecConduitTables.wireGauges.getOrElse(gaugeAIdx) { NecConduitTables.wireGauges[1] }
-            val wB = NecConduitTables.wireGauges.getOrElse(gaugeBIdx) { NecConduitTables.wireGauges[2] }
-            val wC = NecConduitTables.wireGauges.getOrElse(gaugeCIdx) { NecConduitTables.wireGauges[3] }
-
-            val nA = (countAStr.toIntOrNull() ?: 0).coerceAtLeast(0)
-            val nB = (countBStr.toIntOrNull() ?: 0).coerceAtLeast(0)
-            val nC = (countCStr.toIntOrNull() ?: 0).coerceAtLeast(0)
-            val totalMixedWires = nA + nB + nC
-
-            val combinedAreaSqIn = (nA * wA.areaThhnSqIn) + (nB * wB.areaThhnSqIn) + (nC * wC.areaThhnSqIn)
-            val pipeArea40 = activeConduitSpec.areas40Pct[mixedPipeSize] ?: 0.213
-            val pipeArea100 = pipeArea40 / 0.40
-            val allowedPctMixed = when (totalMixedWires) {
-                0 -> 0.40
-                1 -> 0.53
-                2 -> 0.31
-                else -> 0.40
-            }
-            val maxAllowedMixedArea = pipeArea100 * allowedPctMixed
-            val mixedFillPct = if (pipeArea100 > 0.0) (combinedAreaSqIn / pipeArea100) * 100.0 else 0.0
-            val mixedFits = combinedAreaSqIn <= maxAllowedMixedArea + 1e-6
-            val mixedSuggestedPipe = NecConduitTables.recommendedConduitSize(
-                conduit = activeConduitSpec,
-                totalWireAreaSqIn = combinedAreaSqIn,
-                totalWireCount = totalMixedWires
-            )
 
 
 
