@@ -454,6 +454,55 @@ private fun openAppSystemSettings(context: Context) {
 }
 
 @Composable
+fun BrandWatermarkBackground(
+    enabled: Boolean,
+    modifier: Modifier = Modifier,
+    content: @Composable BoxScope.() -> Unit
+) {
+    val context = LocalContext.current
+    val customBitmap = remember {
+        try {
+            val f = File(context.filesDir, "company_logo.png")
+            if (f.exists()) BitmapFactory.decodeFile(f.absolutePath)?.asImageBitmap() else null
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    Box(modifier = modifier.fillMaxSize()) {
+        if (enabled) {
+            Box(
+                modifier = Modifier.fillMaxSize(),
+                contentAlignment = Alignment.Center
+            ) {
+                if (customBitmap != null) {
+                    Image(
+                        bitmap = customBitmap,
+                        contentDescription = null,
+                        contentScale = ContentScale.Fit,
+                        alpha = 0.06f,
+                        modifier = Modifier
+                            .size(260.dp)
+                            .clip(RoundedCornerShape(32.dp))
+                    )
+                } else {
+                    Image(
+                        painter = painterResource(id = R.drawable.apexbid_icon),
+                        contentDescription = null,
+                        contentScale = ContentScale.Fit,
+                        alpha = 0.06f,
+                        modifier = Modifier
+                            .size(260.dp)
+                            .clip(RoundedCornerShape(32.dp))
+                    )
+                }
+            }
+        }
+        content()
+    }
+}
+
+@Composable
 fun ApexBidLogo(size: Dp = 40.dp) {
     val logoShape = RoundedCornerShape(size * 0.22f)
     Box(
@@ -629,53 +678,57 @@ fun ApexBidApp(
                 Spacer(Modifier.height(10.dp))
 
                 when (tab) {
-                    0 -> HomeScreen(
-                        lang = lang,
-                        clientCount = clients.size,
-                        quotes = quotes,
-                        appointments = appointments,
-                        isTablet = isTabletLandscape,
-                        onNew = {
-                            editingQuote = null
-                            tab = 2
-                        },
-                        onOpenAgenda = { tab = 1 },
-                        onOpenInvoices = { tab = 4 }
-                    )
-                    1 -> ScheduleAndRoutesScreen(
-                        lang = lang,
-                        appointments = appointments,
-                        clients = clients,
-                        quotes = quotes,
-                        settings = settings,
-                        isTablet = isTabletLandscape,
-                        initialMessageText = incomingMessageToParse,
-                        onConsumeInitialMessage = { incomingMessageToParse = "" },
-                        onSaveAppointment = { appt, alsoSaveClient ->
-                            scope.launch {
-                                db.appointmentDao().insert(appt)
-                                if (alsoSaveClient && appt.clientName.isNotBlank()) {
-                                    val exists = clients.any { it.name.equals(appt.clientName.trim(), ignoreCase = true) }
-                                    if (!exists) {
-                                        db.clientDao().insert(
-                                            ClientEntity(
-                                                name = appt.clientName.trim(),
-                                                phone = formatUsPhoneInput(appt.clientPhone),
-                                                address = appt.clientAddress.trim()
+                    0 -> BrandWatermarkBackground(enabled = settings.showWatermark) {
+                        HomeScreen(
+                            lang = lang,
+                            clientCount = clients.size,
+                            quotes = quotes,
+                            appointments = appointments,
+                            isTablet = isTabletLandscape,
+                            onNew = {
+                                editingQuote = null
+                                tab = 2
+                            },
+                            onOpenAgenda = { tab = 1 },
+                            onOpenInvoices = { tab = 4 }
+                        )
+                    }
+                    1 -> BrandWatermarkBackground(enabled = settings.showWatermark) {
+                        ScheduleAndRoutesScreen(
+                            lang = lang,
+                            appointments = appointments,
+                            clients = clients,
+                            quotes = quotes,
+                            settings = settings,
+                            isTablet = isTabletLandscape,
+                            initialMessageText = incomingMessageToParse,
+                            onConsumeInitialMessage = { incomingMessageToParse = "" },
+                            onSaveAppointment = { appt, alsoSaveClient ->
+                                scope.launch {
+                                    db.appointmentDao().insert(appt)
+                                    if (alsoSaveClient && appt.clientName.isNotBlank()) {
+                                        val exists = clients.any { it.name.equals(appt.clientName.trim(), ignoreCase = true) }
+                                        if (!exists) {
+                                            db.clientDao().insert(
+                                                ClientEntity(
+                                                    name = appt.clientName.trim(),
+                                                    phone = formatUsPhoneInput(appt.clientPhone),
+                                                    address = appt.clientAddress.trim()
+                                                )
                                             )
-                                        )
+                                        }
                                     }
+                                    Toast.makeText(context, tr(lang, "Appointment saved", "Cita organizada y guardada"), Toast.LENGTH_SHORT).show()
                                 }
-                                Toast.makeText(context, tr(lang, "Appointment saved", "Cita organizada y guardada"), Toast.LENGTH_SHORT).show()
+                            },
+                            onUpdateAppointment = { appt ->
+                                scope.launch { db.appointmentDao().update(appt) }
+                            },
+                            onDeleteAppointment = { appt ->
+                                scope.launch { db.appointmentDao().delete(appt) }
                             }
-                        },
-                        onUpdateAppointment = { appt ->
-                            scope.launch { db.appointmentDao().update(appt) }
-                        },
-                        onDeleteAppointment = { appt ->
-                            scope.launch { db.appointmentDao().delete(appt) }
-                        }
-                    )
+                        )
+                    }
                     2 -> QuoteScreen(
                         lang = lang,
                         clients = clients,
@@ -769,34 +822,38 @@ fun ApexBidApp(
                             }
                         }
                     )
-                    5 -> ClientsScreen(
-                        lang = lang,
-                        clients = clients,
-                        isTablet = isTabletLandscape,
-                        onSave = { name, phone, email, address ->
-                            scope.launch {
-                                db.clientDao().insert(
-                                    ClientEntity(
-                                        name = name,
-                                        phone = formatUsPhoneInput(phone),
-                                        email = email,
-                                        address = address
+                    5 -> BrandWatermarkBackground(enabled = settings.showWatermark) {
+                        ClientsScreen(
+                            lang = lang,
+                            clients = clients,
+                            isTablet = isTabletLandscape,
+                            onSave = { name, phone, email, address ->
+                                scope.launch {
+                                    db.clientDao().insert(
+                                        ClientEntity(
+                                            name = name,
+                                            phone = formatUsPhoneInput(phone),
+                                            email = email,
+                                            address = address
+                                        )
                                     )
-                                )
-                                Toast.makeText(context, tr(lang, "Client saved", "Cliente guardado"), Toast.LENGTH_SHORT).show()
+                                    Toast.makeText(context, tr(lang, "Client saved", "Cliente guardado"), Toast.LENGTH_SHORT).show()
+                                }
+                            },
+                            onUpdate = { updatedClient ->
+                                scope.launch {
+                                    db.clientDao().update(updatedClient.copy(phone = formatUsPhoneInput(updatedClient.phone)))
+                                    Toast.makeText(context, tr(lang, "Client updated", "Cliente actualizado"), Toast.LENGTH_SHORT).show()
+                                }
+                            },
+                            onDelete = { client ->
+                                scope.launch { db.clientDao().delete(client) }
                             }
-                        },
-                        onUpdate = { updatedClient ->
-                            scope.launch {
-                                db.clientDao().update(updatedClient.copy(phone = formatUsPhoneInput(updatedClient.phone)))
-                                Toast.makeText(context, tr(lang, "Client updated", "Cliente actualizado"), Toast.LENGTH_SHORT).show()
-                            }
-                        },
-                        onDelete = { client ->
-                            scope.launch { db.clientDao().delete(client) }
-                        }
-                    )
-                    6 -> BusinessOverviewScreen(lang, quotes, appointments, settings, isTabletLandscape)
+                        )
+                    }
+                    6 -> BrandWatermarkBackground(enabled = settings.showWatermark) {
+                        BusinessOverviewScreen(lang, quotes, appointments, settings, isTabletLandscape)
+                    }
                     7 -> SettingsScreen(
                         settings = settings,
                         onSave = { updated ->
@@ -883,6 +940,88 @@ fun ApexBidApp(
             }
         }
     }
+}
+
+private fun saveNewQuoteDraft(
+    context: Context,
+    client: String,
+    clientPhone: String,
+    clientEmail: String,
+    clientAddress: String,
+    selectedQuantities: Map<Int, Int>,
+    selectedHours: Map<Int, Double>,
+    selectedMaterials: Map<Int, Double>,
+    selectedAdjustments: Map<Int, Double>,
+    descEs: String,
+    descEn: String,
+    notes: String,
+    qty: String,
+    extraMaterials: String,
+    taxOrPermit: String,
+    photoUris: List<String>
+) {
+    try {
+        val hasAnyData = client.isNotBlank() ||
+            clientPhone.isNotBlank() ||
+            clientEmail.isNotBlank() ||
+            clientAddress.isNotBlank() ||
+            selectedQuantities.isNotEmpty() ||
+            descEs.isNotBlank() ||
+            descEn.isNotBlank() ||
+            notes.isNotBlank() ||
+            photoUris.isNotEmpty()
+
+        val prefs = context.getSharedPreferences("apexbid_quote_draft", Context.MODE_PRIVATE)
+        if (!hasAnyData) {
+            prefs.edit().clear().apply()
+            return
+        }
+
+        val root = JSONObject().apply {
+            put("client", client)
+            put("clientPhone", clientPhone)
+            put("clientEmail", clientEmail)
+            put("clientAddress", clientAddress)
+            put("descEs", descEs)
+            put("descEn", descEn)
+            put("notes", notes)
+            put("qty", qty)
+            put("extraMaterials", extraMaterials)
+            put("taxOrPermit", taxOrPermit)
+            put("photoUris", photoUris.joinToString("|"))
+
+            val itemsArr = JSONArray()
+            selectedQuantities.forEach { (id, count) ->
+                if (count > 0) {
+                    itemsArr.put(JSONObject().apply {
+                        put("id", id)
+                        put("qty", count)
+                        put("hrs", selectedHours[id] ?: 0.0)
+                        put("mat", selectedMaterials[id] ?: 0.0)
+                        put("adj", selectedAdjustments[id] ?: 0.0)
+                    })
+                }
+            }
+            put("items", itemsArr)
+        }
+        prefs.edit().putString("draft_json", root.toString()).apply()
+    } catch (_: Exception) { }
+}
+
+private fun loadNewQuoteDraft(context: Context): JSONObject? {
+    return try {
+        val raw = context.getSharedPreferences("apexbid_quote_draft", Context.MODE_PRIVATE)
+            .getString("draft_json", null) ?: return null
+        if (raw.isBlank()) null else JSONObject(raw)
+    } catch (_: Exception) {
+        null
+    }
+}
+
+private fun clearNewQuoteDraft(context: Context) {
+    try {
+        context.getSharedPreferences("apexbid_quote_draft", Context.MODE_PRIVATE).edit().clear().apply()
+    } catch (_: Exception) { }
 }
 
 private fun saveUriToInternalFile(context: Context, uri: Uri, prefix: String): String? {
@@ -3235,10 +3374,7 @@ fun QuoteScreen(
                 .filter { it.isNotBlank() && File(it).exists() }
                 .forEach { attachedPhotos.add(it) }
         } else {
-            client = ""
-            clientPhone = ""
-            clientEmail = ""
-            clientAddress = ""
+            val draft = loadNewQuoteDraft(context)
             selectedQuantities.clear()
             selectedHours.clear()
             hourTextInputs.clear()
@@ -3246,15 +3382,60 @@ fun QuoteScreen(
             materialTextInputs.clear()
             selectedAdjustments.clear()
             adjustmentTextInputs.clear()
-            descEs = ""
-            descEn = ""
-            notes = ""
-            qty = "1"
-            extraMaterials = "0"
-            taxOrPermit = "0"
+            attachedPhotos.clear()
             customTotalOverride = ""
             servicesModifiedDuringEdit = false
-            attachedPhotos.clear()
+
+            if (draft != null) {
+                client = draft.optString("client", "")
+                clientPhone = draft.optString("clientPhone", "").filter { it.isDigit() }.take(10)
+                clientEmail = draft.optString("clientEmail", "")
+                clientAddress = draft.optString("clientAddress", "")
+                descEs = draft.optString("descEs", "")
+                descEn = draft.optString("descEn", "")
+                notes = draft.optString("notes", "")
+                qty = draft.optString("qty", "1").ifBlank { "1" }
+                extraMaterials = draft.optString("extraMaterials", "0").ifBlank { "0" }
+                taxOrPermit = draft.optString("taxOrPermit", "0").ifBlank { "0" }
+
+                val itemsArr = draft.optJSONArray("items") ?: JSONArray()
+                for (i in 0 until itemsArr.length()) {
+                    val obj = itemsArr.getJSONObject(i)
+                    val id = obj.optInt("id", -1)
+                    val count = obj.optInt("qty", 0)
+                    if (id > 0 && count > 0) {
+                        val svcObj = ServiceCatalog.all.find { it.id == id }
+                        val hrsVal = obj.optDouble("hrs", svcObj?.hours ?: 1.0).coerceAtLeast(0.25)
+                        val matVal = obj.optDouble("mat", svcObj?.materials ?: 0.0).coerceAtLeast(0.0)
+                        val adjVal = obj.optDouble("adj", 0.0)
+
+                        selectedQuantities[id] = count
+                        selectedHours[id] = hrsVal
+                        hourTextInputs[id] = formatQuarterHoursLabel(hrsVal)
+                        selectedMaterials[id] = matVal
+                        materialTextInputs[id] = "%.2f".format(Locale.US, matVal).trimEnd('0').trimEnd('.')
+                        selectedAdjustments[id] = adjVal
+                        adjustmentTextInputs[id] = if (adjVal != 0.0) {
+                            "%.2f".format(Locale.US, adjVal).trimEnd('0').trimEnd('.')
+                        } else ""
+                    }
+                }
+
+                draft.optString("photoUris", "").split("|")
+                    .filter { it.isNotBlank() && File(it).exists() }
+                    .forEach { attachedPhotos.add(it) }
+            } else {
+                client = ""
+                clientPhone = ""
+                clientEmail = ""
+                clientAddress = ""
+                descEs = ""
+                descEn = ""
+                notes = ""
+                qty = "1"
+                extraMaterials = "0"
+                taxOrPermit = "0"
+            }
         }
     }
 
@@ -3310,6 +3491,58 @@ fun QuoteScreen(
     val lensGalleryLauncher = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) {
             launchVisualIdentifier(context, uri)
+        }
+    }
+
+    val lifecycleOwnerQuote = LocalLifecycleOwner.current
+
+    fun persistCurrentNewQuoteDraftNow() {
+        if (editingQuote == null) {
+            saveNewQuoteDraft(
+                context = context,
+                client = client,
+                clientPhone = clientPhone,
+                clientEmail = clientEmail,
+                clientAddress = clientAddress,
+                selectedQuantities = selectedQuantities,
+                selectedHours = selectedHours,
+                selectedMaterials = selectedMaterials,
+                selectedAdjustments = selectedAdjustments,
+                descEs = descEs,
+                descEn = descEn,
+                notes = notes,
+                qty = qty,
+                extraMaterials = extraMaterials,
+                taxOrPermit = taxOrPermit,
+                photoUris = attachedPhotos.toList()
+            )
+        }
+    }
+
+    LaunchedEffect(
+        editingQuote, client, clientPhone, clientEmail, clientAddress,
+        selectedQuantities.size, selectedQuantities.entries.joinToString { "${it.key}:${it.value}" },
+        selectedHours.entries.joinToString { "${it.key}:${it.value}" },
+        selectedMaterials.entries.joinToString { "${it.key}:${it.value}" },
+        selectedAdjustments.entries.joinToString { "${it.key}:${it.value}" },
+        descEs, descEn, notes, qty, extraMaterials, taxOrPermit, attachedPhotos.size
+    ) {
+        if (editingQuote == null) {
+            delay(200)
+            persistCurrentNewQuoteDraftNow()
+        }
+    }
+
+    DisposableEffect(lifecycleOwnerQuote, editingQuote) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_PAUSE || event == Lifecycle.Event.ON_STOP) {
+                persistCurrentNewQuoteDraftNow()
+            }
+        }
+        lifecycleOwnerQuote.lifecycle.addObserver(observer)
+        onDispose {
+            persistCurrentNewQuoteDraftNow()
+            lifecycleOwnerQuote.lifecycle.removeObserver(observer)
         }
     }
 
@@ -3552,6 +3785,35 @@ fun QuoteScreen(
                         Icon(Icons.Filled.Close, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
                         Text(tr(lang, "Cancel Edit", "Cancelar edición"))
+                    }
+                } else {
+                    TextButton(
+                        onClick = {
+                            clearNewQuoteDraft(context)
+                            client = ""
+                            clientPhone = ""
+                            clientEmail = ""
+                            clientAddress = ""
+                            selectedQuantities.clear()
+                            selectedHours.clear()
+                            hourTextInputs.clear()
+                            selectedMaterials.clear()
+                            materialTextInputs.clear()
+                            selectedAdjustments.clear()
+                            adjustmentTextInputs.clear()
+                            descEs = ""
+                            descEn = ""
+                            notes = ""
+                            qty = "1"
+                            extraMaterials = "0"
+                            taxOrPermit = "0"
+                            attachedPhotos.clear()
+                            Toast.makeText(context, tr(lang, "Draft cleared", "Borrador limpiado"), Toast.LENGTH_SHORT).show()
+                        }
+                    ) {
+                        Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text(tr(lang, "Clear", "Limpiar"))
                     }
                 }
             }
@@ -4197,6 +4459,9 @@ fun QuoteScreen(
                                 status = "Pendiente",
                                 photoUris = attachedPhotos.joinToString("|")
                             )
+                        }
+                        if (editingQuote == null) {
+                            clearNewQuoteDraft(context)
                         }
                         onSave(quoteToSave)
                     }
@@ -4885,7 +5150,8 @@ data class EstimateSettings(
     val brandName: String = "ApexBid",
     val defaultStartAddress: String = "",
     val languageCode: String = "en",
-    val themeMode: String = "auto"
+    val themeMode: String = "auto",
+    val showWatermark: Boolean = true
 ) {
     val hourlyOperatingCost: Double
         get() = (electricianHourly + helperHourly) * (1.0 + reservePercent / 100.0) + overheadHourly
@@ -4905,6 +5171,7 @@ data class EstimateSettings(
             .putString("default_start_address", defaultStartAddress)
             .putString("language_code", languageCode)
             .putString("theme_mode", themeMode)
+            .putBoolean("show_watermark", showWatermark)
             .apply()
     }
 
@@ -4925,7 +5192,8 @@ data class EstimateSettings(
                 brandName = p.getString("brand_name", "ApexBid") ?: "ApexBid",
                 defaultStartAddress = p.getString("default_start_address", "") ?: "",
                 languageCode = p.getString("language_code", "en") ?: "en",
-                themeMode = p.getString("theme_mode", "auto") ?: "auto"
+                themeMode = p.getString("theme_mode", "auto") ?: "auto",
+                showWatermark = p.getBoolean("show_watermark", true)
             )
         }
     }
@@ -5077,6 +5345,25 @@ fun SettingsScreen(
                         },
                         label = { Text(tr(lang, "Dark", "Oscuro")) },
                         leadingIcon = { Icon(Icons.Filled.DarkMode, contentDescription = null, modifier = Modifier.size(16.dp)) }
+                    )
+                }
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(top = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = tr(lang, "Show subtle company logo watermark", "Mostrar marca de agua del logo en Inicio, Agenda, Clientes y Negocio"),
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.weight(1f).padding(end = 8.dp)
+                    )
+                    Switch(
+                        checked = settings.showWatermark,
+                        onCheckedChange = { enabled ->
+                            onSave(settings.copy(showWatermark = enabled))
+                        }
                     )
                 }
             }
@@ -5275,7 +5562,8 @@ fun SettingsScreen(
                             brandName.trim().ifBlank { "ApexBid" },
                             defaultStartAddress.trim(),
                             selectedLang,
-                            selectedTheme
+                            selectedTheme,
+                            settings.showWatermark
                         )
                     )
                 }
