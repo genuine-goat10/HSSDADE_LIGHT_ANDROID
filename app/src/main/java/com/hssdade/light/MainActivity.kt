@@ -590,6 +590,7 @@ fun ApexBidApp(
         Triple(tr(lang, "Invoices", "Facturas"), Icons.Filled.ReceiptLong, 4),
         Triple(tr(lang, "Clients", "Clientes"), Icons.Filled.People, 5),
         Triple(tr(lang, "Business", "Negocio"), Icons.Filled.BarChart, 6),
+        Triple(tr(lang, "Tools", "Herramientas"), Icons.Filled.Build, 8),
         Triple(tr(lang, "Settings", "Ajustes"), Icons.Filled.Settings, 7)
     )
 
@@ -859,6 +860,16 @@ fun ApexBidApp(
                     }
                     6 -> BrandWatermarkBackground(enabled = settings.showWatermark, themeMode = settings.themeMode) {
                         BusinessOverviewScreen(lang, quotes, appointments, settings, isTabletLandscape)
+                    }
+                    8 -> BrandWatermarkBackground(enabled = settings.showWatermark, themeMode = settings.themeMode) {
+                        ToolsScreen(
+                            lang = lang,
+                            isTablet = isTabletLandscape,
+                            onOpenConduitModal = {
+                                editingQuote = null
+                                tab = 2
+                            }
+                        )
                     }
                     7 -> SettingsScreen(
                         settings = settings,
@@ -3265,6 +3276,398 @@ fun EditClientDialog(
     )
 }
 
+data class ConduitSpec(
+    val code: String,
+    val labelEs: String,
+    val labelEn: String,
+    val stickLengthFt: Double,
+    val areas40Pct: Map<String, Double> // trade size -> max area (sq in) at 40% fill (NEC Ch.9 Table 4)
+)
+
+data class WireGaugeSpec(
+    val gauge: String,
+    val areaThhnSqIn: Double,
+    val approxPricePerFt: Double
+)
+
+object NecConduitTables {
+    private val tradeSizes = listOf("1/2\"", "3/4\"", "1\"", "1-1/4\"", "1-1/2\"", "2\"", "2-1/2\"", "3\"", "4\"")
+
+    val wireGauges: List<WireGaugeSpec> = listOf(
+        WireGaugeSpec("#14 AWG", 0.0097, 0.22),
+        WireGaugeSpec("#12 AWG", 0.0133, 0.28),
+        WireGaugeSpec("#10 AWG", 0.0211, 0.42),
+        WireGaugeSpec("#8 AWG", 0.0366, 0.78),
+        WireGaugeSpec("#6 AWG", 0.0507, 1.15),
+        WireGaugeSpec("#4 AWG", 0.0824, 1.75),
+        WireGaugeSpec("#3 AWG", 0.0973, 2.15),
+        WireGaugeSpec("#2 AWG", 0.1158, 2.65),
+        WireGaugeSpec("#1 AWG", 0.1562, 3.40),
+        WireGaugeSpec("1/0 AWG", 0.1855, 4.10),
+        WireGaugeSpec("2/0 AWG", 0.2223, 4.95),
+        WireGaugeSpec("3/0 AWG", 0.2679, 6.10),
+        WireGaugeSpec("4/0 AWG", 0.3197, 7.45),
+        WireGaugeSpec("250 kcmil", 0.3970, 8.90),
+        WireGaugeSpec("300 kcmil", 0.4608, 10.50),
+        WireGaugeSpec("350 kcmil", 0.5242, 12.20),
+        WireGaugeSpec("400 kcmil", 0.5863, 13.80),
+        WireGaugeSpec("500 kcmil", 0.7073, 16.90)
+    )
+
+    val conduits: List<ConduitSpec> = listOf(
+        ConduitSpec(
+            code = "EMT",
+            labelEs = "EMT (Tubería metálica eléctrica)",
+            labelEn = "EMT (Electrical Metallic Tubing)",
+            stickLengthFt = 10.0,
+            areas40Pct = mapOf(
+                "1/2\"" to 0.122, "3/4\"" to 0.213, "1\"" to 0.346,
+                "1-1/4\"" to 0.598, "1-1/2\"" to 0.814, "2\"" to 1.342,
+                "2-1/2\"" to 2.343, "3\"" to 3.538, "4\"" to 6.047
+            )
+        ),
+        ConduitSpec(
+            code = "PVC40",
+            labelEs = "PVC Schedule 40",
+            labelEn = "PVC Schedule 40",
+            stickLengthFt = 10.0,
+            areas40Pct = mapOf(
+                "1/2\"" to 0.114, "3/4\"" to 0.205, "1\"" to 0.338,
+                "1-1/4\"" to 0.586, "1-1/2\"" to 0.800, "2\"" to 1.321,
+                "2-1/2\"" to 1.885, "3\"" to 2.926, "4\"" to 5.060
+            )
+        ),
+        ConduitSpec(
+            code = "PVC80",
+            labelEs = "PVC Schedule 80 (Pared gruesa)",
+            labelEn = "PVC Schedule 80 (Heavy Wall)",
+            stickLengthFt = 10.0,
+            areas40Pct = mapOf(
+                "1/2\"" to 0.093, "3/4\"" to 0.171, "1\"" to 0.285,
+                "1-1/4\"" to 0.506, "1-1/2\"" to 0.695, "2\"" to 1.156,
+                "2-1/2\"" to 1.662, "3\"" to 2.601, "4\"" to 4.544
+            )
+        ),
+        ConduitSpec(
+            code = "RMC",
+            labelEs = "RMC / IMC (Tubería rígida roscada)",
+            labelEn = "RMC / IMC (Rigid Metal Conduit)",
+            stickLengthFt = 10.0,
+            areas40Pct = mapOf(
+                "1/2\"" to 0.125, "3/4\"" to 0.219, "1\"" to 0.355,
+                "1-1/4\"" to 0.610, "1-1/2\"" to 0.829, "2\"" to 1.363,
+                "2-1/2\"" to 1.946, "3\"" to 3.005, "4\"" to 5.185
+            )
+        ),
+        ConduitSpec(
+            code = "LFNC",
+            labelEs = "Liquidtight / Flexible (LFNC-B / FMC)",
+            labelEn = "Liquidtight / Flexible (LFNC-B / FMC)",
+            stickLengthFt = 10.0,
+            areas40Pct = mapOf(
+                "1/2\"" to 0.120, "3/4\"" to 0.208, "1\"" to 0.333,
+                "1-1/4\"" to 0.582, "1-1/2\"" to 0.760, "2\"" to 1.250,
+                "2-1/2\"" to 1.900, "3\"" to 2.950, "4\"" to 5.000
+            )
+        )
+    )
+
+    fun maxAllowedWires(conduit: ConduitSpec, size: String, wire: WireGaugeSpec): Int {
+        val area40 = conduit.areas40Pct[size] ?: return 0
+        val total100Area = area40 / 0.40
+        var maxCount = 0
+        for (n in 1..250) {
+            val allowedPct = when (n) {
+                1 -> 0.53
+                2 -> 0.31
+                else -> 0.40
+            }
+            val usedArea = n * wire.areaThhnSqIn
+            if (usedArea <= total100Area * allowedPct + 1e-6) {
+                maxCount = n
+            } else {
+                break
+            }
+        }
+        return maxCount
+    }
+
+    fun recommendedConduitSize(conduit: ConduitSpec, totalWireAreaSqIn: Double, totalWireCount: Int): String {
+        val targetPct = when (totalWireCount) {
+            0 -> 0.40
+            1 -> 0.53
+            2 -> 0.31
+            else -> 0.40
+        }
+        for (sz in tradeSizes) {
+            val area40 = conduit.areas40Pct[sz] ?: continue
+            val maxAllowedArea = (area40 / 0.40) * targetPct
+            if (totalWireAreaSqIn <= maxAllowedArea + 1e-6) {
+                return sz
+            }
+        }
+        return "4\"+ (EXCEEDS 4\")"
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ConduitFillCalculatorDialog(
+    lang: String,
+    onDismiss: () -> Unit,
+    onApplyToQuote: (summaryNote: String, estimatedMaterialsCost: Double) -> Unit
+) {
+    val money = remember { NumberFormat.getCurrencyInstance(Locale.US) }
+    var selectedConduitIdx by remember { mutableStateOf(0) }
+    var selectedGaugeIdx by remember { mutableStateOf(1) } // #12 AWG default
+    var selectedPipeSize by remember { mutableStateOf("3/4\"") }
+    var wireCountInPipe by remember { mutableStateOf("4") }
+    var runLengthFtStr by remember { mutableStateOf("50") }
+    var slackPercentStr by remember { mutableStateOf("10") }
+
+    val conduit = NecConduitTables.conduits[selectedConduitIdx]
+    val wire = NecConduitTables.wireGauges[selectedGaugeIdx]
+    val pipeSizes = remember(conduit) { conduit.areas40Pct.keys.toList() }
+
+    LaunchedEffect(pipeSizes) {
+        if (selectedPipeSize !in pipeSizes && pipeSizes.isNotEmpty()) {
+            selectedPipeSize = pipeSizes.first()
+        }
+    }
+
+    val countVal = (wireCountInPipe.toIntOrNull() ?: 0).coerceAtLeast(0)
+    val runFt = (runLengthFtStr.toDoubleOrNull() ?: 0.0).coerceAtLeast(0.0)
+    val slackPct = (slackPercentStr.toDoubleOrNull() ?: 10.0).coerceIn(0.0, 50.0)
+
+    val area40 = conduit.areas40Pct[selectedPipeSize] ?: 0.213
+    val area100 = area40 / 0.40
+    val allowedPctForCount = when (countVal) {
+        0 -> 0.40
+        1 -> 0.53
+        2 -> 0.31
+        else -> 0.40
+    }
+    val maxAllowedArea = area100 * allowedPctForCount
+    val usedArea = countVal * wire.areaThhnSqIn
+    val fillPercent = if (area100 > 0.0) (usedArea / area100) * 100.0 else 0.0
+    val maxPermittedWires = NecConduitTables.maxAllowedWires(conduit, selectedPipeSize, wire)
+    val suggestedSize = NecConduitTables.recommendedConduitSize(conduit, usedArea, countVal)
+    val isCompliant = countVal <= maxPermittedWires
+
+    val totalWireFt = runFt * countVal * (1.0 + slackPct / 100.0)
+    val conduitSticks = if (runFt > 0.0) kotlin.math.ceil(runFt / conduit.stickLengthFt).toInt() else 0
+    val estMaterialsCost = (totalWireFt * wire.approxPricePerFt) + (conduitSticks * 14.5)
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Icon(Icons.Filled.Cable, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                Text(tr(lang, "NEC Conduit Fill & Wire Table", "Tabla y Cálculo de Tubería / Cable (NEC)"), fontWeight = FontWeight.Bold)
+            }
+        },
+        text = {
+            Column(
+                Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    tr(lang, "Conduit Type (EMT, PVC Sch 40/80, RMC, Liquidtight):", "Tipo de tubería (EMT, PVC Sch 40/80, RMC, Liquidtight):"),
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    NecConduitTables.conduits.forEachIndexed { idx, cSpec ->
+                        FilterChip(
+                            selected = selectedConduitIdx == idx,
+                            onClick = { selectedConduitIdx = idx },
+                            label = { Text(cSpec.code) }
+                        )
+                    }
+                }
+                Text(
+                    if (lang == "es") conduit.labelEs else conduit.labelEn,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                Text(
+                    tr(lang, "Wire Gauge (Size):", "Calibre de cable (Size):"),
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    NecConduitTables.wireGauges.forEachIndexed { idx, wSpec ->
+                        FilterChip(
+                            selected = selectedGaugeIdx == idx,
+                            onClick = { selectedGaugeIdx = idx },
+                            label = { Text(wSpec.gauge) }
+                        )
+                    }
+                }
+
+                Card(
+                    Modifier.fillMaxWidth(),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.45f))
+                ) {
+                    Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            tr(lang, "Max Wires Allowed by Pipe Size (${wire.gauge}):", "Máximo de cables permitidos por tubería (${wire.gauge}):"),
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold
+                        )
+                        val quickSizes = listOf("1/2\"", "3/4\"", "1\"", "1-1/4\"", "1-1/2\"", "2\"")
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            quickSizes.forEach { sz ->
+                                val allowed = NecConduitTables.maxAllowedWires(conduit, sz, wire)
+                                val isSel = selectedPipeSize == sz
+                                Surface(
+                                    color = if (isSel) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface,
+                                    shape = RoundedCornerShape(8.dp),
+                                    modifier = Modifier.clickable { selectedPipeSize = sz }
+                                ) {
+                                    Column(
+                                        Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally
+                                    ) {
+                                        Text(
+                                            text = sz,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (isSel) Color.White else MaterialTheme.colorScheme.primary
+                                        )
+                                        Text(
+                                            text = tr(lang, "Max $allowed", "Máx $allowed"),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (isSel) Color.White else MaterialTheme.colorScheme.onSurface
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = wireCountInPipe,
+                        onValueChange = { wireCountInPipe = it.filter { c -> c.isDigit() }.take(3) },
+                        label = { Text(tr(lang, "Wires in Pipe", "Cables en tubo")) },
+                        modifier = Modifier.weight(1f),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        singleLine = true
+                    )
+                    OutlinedTextField(
+                        value = runLengthFtStr,
+                        onValueChange = { runLengthFtStr = it.filter { c -> c.isDigit() || c == '.' }.take(5) },
+                        label = { Text(tr(lang, "Run (ft)", "Tramo (ft)")) },
+                        modifier = Modifier.weight(1f),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        singleLine = true
+                    )
+                    OutlinedTextField(
+                        value = slackPercentStr,
+                        onValueChange = { slackPercentStr = it.filter { c -> c.isDigit() }.take(2) },
+                        label = { Text(tr(lang, "Slack %", "Margen %")) },
+                        modifier = Modifier.weight(1f),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        singleLine = true
+                    )
+                }
+
+                Card(
+                    Modifier.fillMaxWidth(),
+                    colors = CardDefaults.cardColors(
+                        containerColor = if (isCompliant) Color(0xFF2D8A78).copy(alpha = 0.15f)
+                        else Color(0xFFB3261E).copy(alpha = 0.16f)
+                    )
+                ) {
+                    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            text = if (isCompliant) {
+                                tr(
+                                    lang,
+                                    "NEC Compliant ($selectedPipeSize · ${"%.1f".format(Locale.US, fillPercent)}% fill · Max $maxPermittedWires wires)",
+                                    "Cumple NEC ($selectedPipeSize · ${"%.1f".format(Locale.US, fillPercent)}% llenado · Máx $maxPermittedWires cables)"
+                                )
+                            } else {
+                                tr(
+                                    lang,
+                                    "Exceeds NEC Limit (${"%.1f".format(Locale.US, fillPercent)}% fill · Max $maxPermittedWires) → Use $suggestedSize",
+                                    "Excede límite NEC (${"%.1f".format(Locale.US, fillPercent)}% · Máx $maxPermittedWires) → Usar $suggestedSize"
+                                )
+                            },
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = if (isCompliant) MaterialTheme.colorScheme.secondary else Color(0xFFD32F2F)
+                        )
+                        Text(
+                            text = tr(
+                                lang,
+                                "Recommended min size for $countVal × ${wire.gauge}: $suggestedSize",
+                                "Diámetro mínimo sugerido para $countVal × ${wire.gauge}: $suggestedSize"
+                            ),
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                        if (runFt > 0.0 && countVal > 0) {
+                            Text(
+                                text = tr(
+                                    lang,
+                                    "Total wire needed: ${"%.0f".format(Locale.US, totalWireFt)} ft · Conduit sticks (10ft): $conduitSticks",
+                                    "Cable total estimado: ${"%.0f".format(Locale.US, totalWireFt)} ft · Tubos (10ft): $conduitSticks"
+                                ),
+                                style = MaterialTheme.typography.bodySmall,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                text = "${tr(lang, "Approx. Materials", "Material aprox. (cable + tubo)")}: ${money.format(estMaterialsCost)}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.primary,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    val noteSummary = if (lang == "es") {
+                        "Tubería ${conduit.code} $selectedPipeSize ($countVal× ${wire.gauge}, ${"%.0f".format(Locale.US, runFt)}ft, $conduitSticks tubos, ~${"%.0f".format(Locale.US, totalWireFt)}ft cable)"
+                    } else {
+                        "Conduit ${conduit.code} $selectedPipeSize ($countVal× ${wire.gauge}, ${"%.0f".format(Locale.US, runFt)}ft, $conduitSticks sticks, ~${"%.0f".format(Locale.US, totalWireFt)}ft wire)"
+                    }
+                    onApplyToQuote(noteSummary, estMaterialsCost)
+                }
+            ) {
+                Text(tr(lang, "Add to Estimate", "Agregar a Cotización"))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(tr(lang, "Close", "Cerrar"))
+            }
+        }
+    )
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun QuoteScreen(
@@ -3294,6 +3697,7 @@ fun QuoteScreen(
     var showPricingExtrasSection by remember { mutableStateOf(false) }
 
     var showCatalogSheet by remember { mutableStateOf(false) }
+    var showConduitCalculator by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
     var descEs by remember { mutableStateOf("") }
     var descEn by remember { mutableStateOf("") }
@@ -3884,6 +4288,27 @@ fun QuoteScreen(
                 Text(
                     if (selectedWithQty.isEmpty()) tr(lang, "Browse & Add Services (${ServiceCatalog.all.size})", "Buscar y agregar servicios (${ServiceCatalog.all.size})")
                     else tr(lang, "${selectedWithQty.size} service(s) · $totalUnits unit(s)", "${selectedWithQty.size} servicio(s) · $totalUnits unidad(es)")
+                )
+            }
+
+            OutlinedButton(onClick = { showConduitCalculator = true }, modifier = Modifier.fillMaxWidth()) {
+                Icon(Icons.Filled.Cable, contentDescription = null)
+                Spacer(Modifier.width(8.dp))
+                Text(tr(lang, "NEC Conduit & Wire Calculator", "Calculadora Tubería y Cable (NEC)"))
+            }
+
+            if (showConduitCalculator) {
+                ConduitFillCalculatorDialog(
+                    lang = lang,
+                    onDismiss = { showConduitCalculator = false },
+                    onApplyToQuote = { summaryNote, estCost ->
+                        val currentExtra = extraMaterials.toDoubleOrNull() ?: 0.0
+                        val updatedExtra = currentExtra + estCost
+                        extraMaterials = "%.2f".format(Locale.US, updatedExtra).trimEnd('0').trimEnd('.')
+                        notes = if (notes.isBlank()) summaryNote else "$notes · $summaryNote"
+                        servicesModifiedDuringEdit = true
+                        showConduitCalculator = false
+                    }
                 )
             }
 
@@ -5201,6 +5626,319 @@ data class EstimateSettings(
                 themeMode = p.getString("theme_mode", "auto") ?: "auto",
                 showWatermark = p.getBoolean("show_watermark", true)
             )
+        }
+    }
+}
+
+@Composable
+fun ToolsScreen(
+    lang: String,
+    isTablet: Boolean,
+    onOpenConduitModal: () -> Unit
+) {
+    val context = LocalContext.current
+    var proPreviewUnlocked by remember { mutableStateOf(false) }
+    var showConduitDialog by remember { mutableStateOf(false) }
+
+    // Voltage Drop Calculator state (1-phase 120V / 240V)
+    var voltageStr by remember { mutableStateOf("240") }
+    var ampsStr by remember { mutableStateOf("40") }
+    var distanceFtStr by remember { mutableStateOf("75") }
+    var selectedGaugeIdx by remember { mutableStateOf(3) } // #8 AWG default
+
+    val voltage = (voltageStr.toDoubleOrNull() ?: 240.0).coerceAtLeast(1.0)
+    val amps = (ampsStr.toDoubleOrNull() ?: 0.0).coerceAtLeast(0.0)
+    val distFt = (distanceFtStr.toDoubleOrNull() ?: 0.0).coerceAtLeast(0.0)
+    val wireSpec = NecConduitTables.wireGauges.getOrElse(selectedGaugeIdx) { NecConduitTables.wireGauges[3] }
+
+    // Copper K ≈ 12.9 circular mil-ohms/ft; approximate CM by gauge index for quick field check
+    val cmByIndex = listOf(
+        4110.0, 6530.0, 10380.0, 16510.0, 26240.0, 41740.0, 52620.0, 66360.0, 83690.0,
+        105600.0, 133100.0, 167800.0, 211600.0, 250000.0, 300000.0, 350000.0, 400000.0, 500000.0
+    )
+    val circMils = cmByIndex.getOrElse(selectedGaugeIdx) { 16510.0 }
+    // Single-phase 2-wire voltage drop: VD = (2 * K * I * L) / CM
+    val voltageDropVolts = (2.0 * 12.9 * amps * distFt) / circMils
+    val voltageDropPct = (voltageDropVolts / voltage) * 100.0
+    val isDropGood = voltageDropPct <= 3.0
+
+    if (showConduitDialog) {
+        ConduitFillCalculatorDialog(
+            lang = lang,
+            onDismiss = { showConduitDialog = false },
+            onApplyToQuote = { summaryNote, _ ->
+                showConduitDialog = false
+                Toast.makeText(
+                    context,
+                    tr(lang, "Calculated: $summaryNote", "Calculado: $summaryNote"),
+                    Toast.LENGTH_LONG
+                ).show()
+            }
+        )
+    }
+
+    val fieldToolsCol: @Composable () -> Unit = {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(
+                tr(lang, "Field Calculators (NEC)", "Calculadoras de Campo (NEC)"),
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold
+            )
+
+            // Tool 1: Conduit Fill & Max Wires
+            Card(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Icon(Icons.Filled.Cable, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                            Text(
+                                tr(lang, "Conduit Fill & Max Wire Table", "Llenado de Tubería y Máx. Cables"),
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        Surface(
+                            color = MaterialTheme.colorScheme.secondaryContainer,
+                            shape = RoundedCornerShape(6.dp)
+                        ) {
+                            Text(
+                                tr(lang, "CORE", "BASE"),
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
+                    Text(
+                        tr(
+                            lang,
+                            "Check max wires allowed by pipe size (EMT, PVC Sch 40/80, RMC, Liquidtight) and wire gauge.",
+                            "Consulta el máximo de cables permitidos según el tamaño de tubería (EMT, PVC Sch 40/80, RMC, Liquidtight) y calibre."
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(onClick = { showConduitDialog = true }, modifier = Modifier.weight(1f)) {
+                            Icon(Icons.Filled.Calculate, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text(tr(lang, "Open Table", "Abrir Tabla"))
+                        }
+                        OutlinedButton(onClick = onOpenConduitModal, modifier = Modifier.weight(1f)) {
+                            Text(tr(lang, "In Quote", "En Cotizar"))
+                        }
+                    }
+                }
+            }
+
+            // Tool 2: Voltage Drop Calculator (1-Phase)
+            Card(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Icon(Icons.Filled.Bolt, contentDescription = null, tint = MaterialTheme.colorScheme.secondary)
+                            Text(
+                                tr(lang, "Voltage Drop Check (1-Ph)", "Caída de Voltaje (Monofásico)"),
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        Surface(
+                            color = if (isDropGood) Color(0xFF2D8A78).copy(alpha = 0.2f) else Color(0xFFFFA000).copy(alpha = 0.22f),
+                            shape = RoundedCornerShape(6.dp)
+                        ) {
+                            Text(
+                                text = "${"%.2f".format(Locale.US, voltageDropPct)}% (${"%.1f".format(Locale.US, voltageDropVolts)}V)",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = if (isDropGood) MaterialTheme.colorScheme.secondary else Color(0xFFE65100),
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        listOf("120", "240").forEach { vOpt ->
+                            FilterChip(
+                                selected = voltageStr == vOpt,
+                                onClick = { voltageStr = vOpt },
+                                label = { Text("${vOpt}V") }
+                            )
+                        }
+                        NecConduitTables.wireGauges.take(10).forEachIndexed { idx, gSpec ->
+                            FilterChip(
+                                selected = selectedGaugeIdx == idx,
+                                onClick = { selectedGaugeIdx = idx },
+                                label = { Text(gSpec.gauge) }
+                            )
+                        }
+                    }
+
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = ampsStr,
+                            onValueChange = { ampsStr = it.filter { c -> c.isDigit() || c == '.' }.take(5) },
+                            label = { Text(tr(lang, "Amps (A)", "Amperios (A)")) },
+                            modifier = Modifier.weight(1f),
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            singleLine = true
+                        )
+                        OutlinedTextField(
+                            value = distanceFtStr,
+                            onValueChange = { distanceFtStr = it.filter { c -> c.isDigit() || c == '.' }.take(5) },
+                            label = { Text(tr(lang, "One-Way ft", "Distancia (ft)")) },
+                            modifier = Modifier.weight(1f),
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            singleLine = true
+                        )
+                    }
+
+                    Text(
+                        text = if (isDropGood) {
+                            tr(
+                                lang,
+                                "Within recommended ≤3% branch drop guideline using ${wireSpec.gauge} copper.",
+                                "Dentro de la recomendación de ≤3% de caída en ramal usando cobre ${wireSpec.gauge}."
+                            )
+                        } else {
+                            tr(
+                                lang,
+                                "Above 3% branch recommendation — consider a larger wire gauge for long runs.",
+                                "Supera el 3% recomendado en ramal — evalúa subir calibre por distancia."
+                            )
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        }
+    }
+
+    val monetizationRoadmapCol: @Composable () -> Unit = {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(
+                tr(lang, "Monetization & Pro Modules Lab", "Laboratorio de Funciones y Monetización"),
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold
+            )
+
+            Card(
+                Modifier.fillMaxWidth(),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f))
+            ) {
+                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Icon(Icons.Filled.WorkspacePremium, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                            Text(
+                                tr(lang, "ApexBid Pro Architecture", "Base para Planes / Pro (Futuro)"),
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        Switch(
+                            checked = proPreviewUnlocked,
+                            onCheckedChange = { proPreviewUnlocked = it }
+                        )
+                    }
+                    Text(
+                        tr(
+                            lang,
+                            "Use this sandbox to prototype future paid features (e.g., Google Play Billing subscriptions or one-time Pro unlocks) while keeping core quoting & invoicing fast and reliable.",
+                            "Usa este espacio para ir probando funciones futuras de monetización (por ejemplo, suscripción mensual/anual o desbloqueo Pro en Google Play) sin frenar el flujo básico de cotizar y facturar."
+                        ),
+                        style = MaterialTheme.typography.bodySmall
+                    )
+
+                    val modules = listOf(
+                        Triple(
+                            tr(lang, "Multi-Wire Mixed Conduit Fill", "Llenado de Tubería con Cables Mezclados"),
+                            tr(lang, "Combine #12, #10, #8 & grounds in one pipe.", "Mezcla calibres #12, #10, #8 y tierras en un mismo tubo."),
+                            true
+                        ),
+                        Triple(
+                            tr(lang, "Custom Commercial PDF Templates", "Plantillas PDF Comerciales / Personalizadas"),
+                            tr(lang, "Multi-page scope & custom terms blocks.", "Alcance extendido y bloques de condiciones avanzadas."),
+                            false
+                        ),
+                        Triple(
+                            tr(lang, "Crew & Route Analytics Export", "Reportes Avanzados de Cuadrilla y Ruta"),
+                            tr(lang, "Profitability & job-cost breakdown exports.", "Exportación detallada de rentabilidad y costos por trabajo."),
+                            false
+                        )
+                    )
+
+                    modules.forEach { (mTitle, mDesc, isIncludedFree) ->
+                        val active = isIncludedFree || proPreviewUnlocked
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.8f), RoundedCornerShape(8.dp))
+                                .padding(10.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(Modifier.weight(1f).padding(end = 8.dp)) {
+                                Text(mTitle, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                                Text(mDesc, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            Surface(
+                                color = if (active) Color(0xFF2D8A78).copy(alpha = 0.2f) else MaterialTheme.colorScheme.surfaceVariant,
+                                shape = RoundedCornerShape(6.dp)
+                            ) {
+                                Text(
+                                    text = if (active) tr(lang, "Ready", "Activo") else tr(lang, "Pro Idea", "Plan Pro"),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (active) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    Column(
+        Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Text(
+            tr(lang, "Electrical Tools & Pro Lab", "Herramientas y Laboratorio Pro"),
+            style = MaterialTheme.typography.titleLarge
+        )
+
+        if (isTablet) {
+            Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                Box(Modifier.weight(1.15f)) { fieldToolsCol() }
+                VerticalDivider()
+                Box(Modifier.weight(1f)) { monetizationRoadmapCol() }
+            }
+        } else {
+            fieldToolsCol()
+            monetizationRoadmapCol()
         }
     }
 }
