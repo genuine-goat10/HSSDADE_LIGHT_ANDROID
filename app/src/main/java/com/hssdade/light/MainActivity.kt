@@ -456,10 +456,14 @@ private fun openAppSystemSettings(context: Context) {
 @Composable
 fun BrandWatermarkBackground(
     enabled: Boolean,
+    themeMode: String = "auto",
     modifier: Modifier = Modifier,
     content: @Composable BoxScope.() -> Unit
 ) {
     val context = LocalContext.current
+    val isDark = isDarkThemeActive(themeMode)
+    val watermarkAlpha = if (isDark) 0.085f else 0.12f
+
     val customBitmap = remember {
         try {
             val f = File(context.filesDir, "company_logo.png")
@@ -472,28 +476,30 @@ fun BrandWatermarkBackground(
     Box(modifier = modifier.fillMaxSize()) {
         if (enabled) {
             Box(
-                modifier = Modifier.fillMaxSize(),
-                contentAlignment = Alignment.Center
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(start = 10.dp, bottom = 14.dp),
+                contentAlignment = Alignment.BottomStart
             ) {
                 if (customBitmap != null) {
                     Image(
                         bitmap = customBitmap,
                         contentDescription = null,
                         contentScale = ContentScale.Fit,
-                        alpha = 0.06f,
+                        alpha = watermarkAlpha,
                         modifier = Modifier
-                            .size(260.dp)
-                            .clip(RoundedCornerShape(32.dp))
+                            .size(128.dp)
+                            .clip(RoundedCornerShape(20.dp))
                     )
                 } else {
                     Image(
                         painter = painterResource(id = R.drawable.apexbid_icon),
                         contentDescription = null,
                         contentScale = ContentScale.Fit,
-                        alpha = 0.06f,
+                        alpha = watermarkAlpha,
                         modifier = Modifier
-                            .size(260.dp)
-                            .clip(RoundedCornerShape(32.dp))
+                            .size(128.dp)
+                            .clip(RoundedCornerShape(20.dp))
                     )
                 }
             }
@@ -678,7 +684,7 @@ fun ApexBidApp(
                 Spacer(Modifier.height(10.dp))
 
                 when (tab) {
-                    0 -> BrandWatermarkBackground(enabled = settings.showWatermark) {
+                    0 -> BrandWatermarkBackground(enabled = settings.showWatermark, themeMode = settings.themeMode) {
                         HomeScreen(
                             lang = lang,
                             clientCount = clients.size,
@@ -693,7 +699,7 @@ fun ApexBidApp(
                             onOpenInvoices = { tab = 4 }
                         )
                     }
-                    1 -> BrandWatermarkBackground(enabled = settings.showWatermark) {
+                    1 -> BrandWatermarkBackground(enabled = settings.showWatermark, themeMode = settings.themeMode) {
                         ScheduleAndRoutesScreen(
                             lang = lang,
                             appointments = appointments,
@@ -822,7 +828,7 @@ fun ApexBidApp(
                             }
                         }
                     )
-                    5 -> BrandWatermarkBackground(enabled = settings.showWatermark) {
+                    5 -> BrandWatermarkBackground(enabled = settings.showWatermark, themeMode = settings.themeMode) {
                         ClientsScreen(
                             lang = lang,
                             clients = clients,
@@ -851,7 +857,7 @@ fun ApexBidApp(
                             }
                         )
                     }
-                    6 -> BrandWatermarkBackground(enabled = settings.showWatermark) {
+                    6 -> BrandWatermarkBackground(enabled = settings.showWatermark, themeMode = settings.themeMode) {
                         BusinessOverviewScreen(lang, quotes, appointments, settings, isTabletLandscape)
                     }
                     7 -> SettingsScreen(
@@ -5408,12 +5414,21 @@ fun SettingsScreen(
                     } else {
                         ApexBidLogo(size = 56.dp)
                     }
-                    Column(Modifier.weight(1f)) {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text(
                             if (currentLogoBitmap != null) tr(lang, "Custom logo active", "Logo personalizado activo")
                             else tr(lang, "ApexBid vector logo active", "Logo vectorial ApexBid activo"),
                             style = MaterialTheme.typography.bodyMedium,
                             fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            text = tr(
+                                lang,
+                                "Ideal size: Square 1:1 (512×512 to 1024×1024 px, PNG with transparent background) so PDF, icon & watermark don't crop.",
+                                "Dimensiones ideales: Cuadrado 1:1 (512×512 a 1024×1024 px, PNG transparente) para que PDF, icono y marca de agua no recorten."
+                            ),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             OutlinedButton(onClick = { logoLauncher.launch("image/*") }) {
