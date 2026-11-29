@@ -85,7 +85,7 @@ object ServiceCatalog {
         ServiceItem(58, "Paneles, protección y diagnóstico", "Reemplazo de interruptor principal (Main Breaker)", "Main Breaker Replacement", 2.0, 145.0),
         ServiceItem(59, "Paneles, protección y diagnóstico", "Transfer switch manual completo y caja de entrada para generador", "Manual Generator Transfer Switch & Inlet Box", 4.5, 340.0),
         ServiceItem(60, "Paneles, protección y diagnóstico", "Reemplazo de base de medidor (Meter Can) y acometida", "Meter Base & Service Entrance Riser Replacement", 5.0, 380.0),
-        ServiceItem(61, "Paneles, protección y diagnóstico", "Inspección eléctrica de 4 puntos para seguro (4-Point Inspection)", "4-Point Electrical Safety & Insurance Inspection", 1.5, 15.0)
-        ServiceItem(69, "Paneles, protección y diagnóstico", "Instalación de interruptor de corte de emergencia (Shunt Trip / Shut-Off)", "Emergency Shut-Off Switch / Shunt-Trip Installation", 2.0, 110.0),
+        ServiceItem(61, "Paneles, protección y diagnóstico", "Inspección eléctrica de 4 puntos para seguro (4-Point Inspection)", "4-Point Electrical Safety & Insurance Inspection", 1.5, 15.0),
+        ServiceItem(69, "Paneles, protección y diagnóstico", "Instalación de interruptor de corte de emergencia (Shunt Trip / Shut-Off)", "Emergency Shut-Off Switch / Shunt-Trip Installation", 2.0, 110.0)
     )
 }
