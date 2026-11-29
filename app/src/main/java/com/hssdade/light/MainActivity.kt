@@ -757,6 +757,19 @@ fun ApexBidApp(
                                     tab = returnTab
                                 } else {
                                     db.quoteDao().insert(q)
+                                    if (q.clientName.isNotBlank()) {
+                                        val existsClient = clients.any { it.name.equals(q.clientName.trim(), ignoreCase = true) }
+                                        if (!existsClient) {
+                                            db.clientDao().insert(
+                                                ClientEntity(
+                                                    name = q.clientName.trim(),
+                                                    phone = formatUsPhoneInput(q.clientPhone),
+                                                    email = q.clientEmail.trim(),
+                                                    address = q.clientAddress.trim()
+                                                )
+                                            )
+                                        }
+                                    }
                                     Toast.makeText(context, tr(lang, "Estimate saved", "Cotización guardada"), Toast.LENGTH_SHORT).show()
                                     tab = 3
                                 }
@@ -775,6 +788,12 @@ fun ApexBidApp(
                         },
                         onUpdateQuote = { updated ->
                             scope.launch { db.quoteDao().update(updated) }
+                        },
+                        onDeleteQuote = { target ->
+                            scope.launch {
+                                db.quoteDao().delete(target)
+                                Toast.makeText(context, tr(lang, "Pending quote deleted", "Cotización pendiente eliminada"), Toast.LENGTH_SHORT).show()
+                            }
                         },
                         onExportPdf = { q, mode ->
                             try {
@@ -833,6 +852,8 @@ fun ApexBidApp(
                         ClientsScreen(
                             lang = lang,
                             clients = clients,
+                            quotes = quotes,
+                            appointments = appointments,
                             isTablet = isTabletLandscape,
                             onSave = { name, phone, email, address ->
                                 scope.launch {
@@ -1211,6 +1232,29 @@ private fun buildSmartDescriptions(
     val defaultEn = "General scope of electrical work: Troubleshooting, supply of UL-listed materials, and execution of residential/commercial electrical work per NEC standards, including final operational and safety testing."
     val defaultEs = "Alcance general del trabajo eléctrico: Diagnóstico, suministro de materiales certificados UL y ejecución de trabajos eléctricos conforme al código NEC, incluyendo pruebas finales de funcionamiento y seguridad."
     return defaultEs to defaultEn
+}
+
+fun buildRelocationAndWiringNote(
+    lang: String,
+    relocationTarget: String,
+    wireType: String
+): String {
+    val cleanReloc = relocationTarget.trim()
+    val cleanWire = wireType.trim()
+    val parts = mutableListOf<String>()
+    if (cleanReloc.isNotBlank()) {
+        parts.add(
+            if (lang == "es") "Reubicación de: $cleanReloc"
+            else "Relocation of: $cleanReloc"
+        )
+    }
+    if (cleanWire.isNotBlank()) {
+        parts.add(
+            if (lang == "es") "Alambrado / Realambrado con: $cleanWire"
+            else "Wiring / Rewiring with: $cleanWire"
+        )
+    }
+    return parts.joinToString(" · ")
 }
 
 private fun openInGoogleMaps(context: Context, address: String) {
@@ -3068,6 +3112,8 @@ fun BusinessOverviewScreen(
 fun ClientsScreen(
     lang: String,
     clients: List<ClientEntity>,
+    quotes: List<QuoteEntity> = emptyList(),
+    appointments: List<AppointmentEntity> = emptyList(),
     isTablet: Boolean,
     onSave: (String, String, String, String) -> Unit,
     onUpdate: (ClientEntity) -> Unit,
@@ -3154,10 +3200,66 @@ fun ClientsScreen(
             Spacer(Modifier.height(6.dp))
             LazyColumn {
                 items(clients, key = { it.id }) { c ->
+                    var selectedClientForHistory by remember { mutableStateOf<ClientEntity?>(null) }
+                    var historyFilterType by remember { mutableStateOf("ALL") }
+                    if (selectedClientForHistory != null) {
+                        val targetC = selectedClientForHistory!!
+                        val cQuotes = quotes.filter { it.clientName.equals(targetC.name, ignoreCase = true) && it.status != "Facturada" }
+                        val cInvoices = quotes.filter { it.clientName.equals(targetC.name, ignoreCase = true) && it.status == "Facturada" }
+                        val cAppts = appointments.filter { it.clientName.equals(targetC.name, ignoreCase = true) }
+                        val cMoney = remember { NumberFormat.getCurrencyInstance(Locale.US) }
+                        AlertDialog(
+                            onDismissRequest = { selectedClientForHistory = null },
+                            title = { Text("${targetC.name} · ${tr(lang, "History", "Historial")}") },
+                            text = {
+                                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        listOf(
+                                            "ALL" to tr(lang, "All", "Todo"),
+                                            "QUOTES" to tr(lang, "Quotes (${cQuotes.size})", "Cotiz. (${cQuotes.size})"),
+                                            "INVOICES" to tr(lang, "Invoices (${cInvoices.size})", "Fact. (${cInvoices.size})"),
+                                            "APPTS" to tr(lang, "Visits/Msgs (${cAppts.size})", "Visitas (${cAppts.size})")
+                                        ).forEach { (k, lbl) ->
+                                            FilterChip(
+                                                selected = historyFilterType == k,
+                                                onClick = { historyFilterType = k },
+                                                label = { Text(lbl, style = MaterialTheme.typography.labelSmall) }
+                                            )
+                                        }
+                                    }
+                                    if (historyFilterType == "ALL" || historyFilterType == "QUOTES") {
+                                        cQuotes.forEach { qItem ->
+                                            Text("• [Cotiz.] ${qItem.serviceName} (${cMoney.format(qItem.total)})", style = MaterialTheme.typography.bodySmall)
+                                        }
+                                    }
+                                    if (historyFilterType == "ALL" || historyFilterType == "INVOICES") {
+                                        cInvoices.forEach { invItem ->
+                                            Text("• [Factura] ${invItem.serviceName} (${cMoney.format(invItem.total)})", style = MaterialTheme.typography.bodySmall)
+                                        }
+                                    }
+                                    if (historyFilterType == "ALL" || historyFilterType == "APPTS") {
+                                        cAppts.forEach { aItem ->
+                                            Text("• [Cita] ${aItem.workSummary} · ${aItem.status}", style = MaterialTheme.typography.bodySmall)
+                                        }
+                                    }
+                                    if (cQuotes.isEmpty() && cInvoices.isEmpty() && cAppts.isEmpty()) {
+                                        Text(tr(lang, "No history records for this client yet.", "Sin historial registrado para este cliente."), style = MaterialTheme.typography.bodySmall)
+                                    }
+                                }
+                            },
+                            confirmButton = {
+                                TextButton(onClick = { selectedClientForHistory = null }) { Text(tr(lang, "Close", "Cerrar")) }
+                            }
+                        )
+                    }
                     ListItem(
+                        modifier = Modifier.clickable { selectedClientForHistory = c },
                         headlineContent = { Text(c.name, fontWeight = FontWeight.SemiBold) },
                         supportingContent = {
-                            Text(listOf(c.phone, c.email, c.address).filter { it.isNotBlank() }.joinToString(" · "))
+                            val qCount = quotes.count { it.clientName.equals(c.name, ignoreCase = true) }
+                            val aCount = appointments.count { it.clientName.equals(c.name, ignoreCase = true) }
+                            val baseInfo = listOf(c.phone, c.email, c.address).filter { it.isNotBlank() }.joinToString(" · ")
+                            Text("$baseInfo · ${tr(lang, "$qCount docs · $aCount visits", "$qCount cotiz./fact. · $aCount visitas")}", style = MaterialTheme.typography.bodySmall)
                         },
                         trailingContent = {
                             Row {
@@ -4573,6 +4675,83 @@ fun QuoteScreen(
 
     val rightColumn: @Composable () -> Unit = {
         Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
+            var relocTargetInput by remember { mutableStateOf("") }
+            var wireTypeInput by remember { mutableStateOf("THHN / THWN-2") }
+            val wirePresets = listOf("THHN / THWN-2", "Romex NM-B", "MC Cable", "UF-B", "Low Voltage / Data")
+            val relocPresets = listOf(
+                tr(lang, "Outlets", "Tomas"),
+                tr(lang, "Panel / Subpanel", "Panel / Subpanel"),
+                tr(lang, "Lights / Fans", "Luces / Vent."),
+                tr(lang, "Switch / Circuit", "Switch / Circuito")
+            )
+            Card(
+                Modifier.fillMaxWidth(),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f))
+            ) {
+                Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        tr(lang, "Relocation & Wiring / Rewiring Type", "Reubicación y Tipo de Alambrado / Realambrado"),
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        relocPresets.forEach { preset ->
+                            FilterChip(
+                                selected = relocTargetInput.equals(preset, ignoreCase = true),
+                                onClick = {
+                                    relocTargetInput = if (relocTargetInput.equals(preset, ignoreCase = true)) "" else preset
+                                },
+                                label = { Text(preset, style = MaterialTheme.typography.labelSmall) }
+                            )
+                        }
+                    }
+                    OutlinedTextField(
+                        value = relocTargetInput,
+                        onValueChange = { relocTargetInput = it },
+                        label = { Text(tr(lang, "Relocate service (e.g. outlet, panel)", "Reubicar servicio (ej. tomas, panel)")) },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        wirePresets.forEach { wPreset ->
+                            FilterChip(
+                                selected = wireTypeInput.equals(wPreset, ignoreCase = true),
+                                onClick = { wireTypeInput = wPreset },
+                                label = { Text(wPreset, style = MaterialTheme.typography.labelSmall) }
+                            )
+                        }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        OutlinedTextField(
+                            value = wireTypeInput,
+                            onValueChange = { wireTypeInput = it },
+                            label = { Text(tr(lang, "Wiring / Rewiring type", "Tipo de alambrado / realambrado")) },
+                            modifier = Modifier.weight(1f),
+                            singleLine = true
+                        )
+                        FilledTonalButton(
+                            onClick = {
+                                val built = buildRelocationAndWiringNote(lang, relocTargetInput, wireTypeInput)
+                                if (built.isNotBlank()) {
+                                    notes = if (notes.isBlank()) built else "$notes · $built"
+                                    val (genEs, genEn) = buildSmartDescriptions(selectedWithQty, descEs, descEn, notes)
+                                    descEs = genEs
+                                    descEn = genEn
+                                }
+                            }
+                        ) {
+                            Text(tr(lang, "Add", "Añadir"))
+                        }
+                    }
+                }
+            }
+
             Row(
                 Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -4826,6 +5005,24 @@ fun QuoteScreen(
                 }
             }
 
+            var saveClientToDirectory by remember(editingQuote) { mutableStateOf(editingQuote == null) }
+            if (editingQuote == null && client.isNotBlank()) {
+                val alreadySaved = clients.any { it.name.equals(client.trim(), ignoreCase = true) }
+                if (!alreadySaved) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(
+                            checked = saveClientToDirectory,
+                            onCheckedChange = { saveClientToDirectory = it },
+                            modifier = Modifier.size(28.dp)
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            tr(lang, "Save customer to Clients directory", "Guardar cliente en directorio de Clientes"),
+                            style = MaterialTheme.typography.labelSmall
+                        )
+                    }
+                }
+            }
             val canSave = client.isNotBlank() &&
                 (selectedWithQty.isNotEmpty() || editingQuote != null) &&
                 globalMultiplier > 0
@@ -4945,6 +5142,7 @@ fun HistoryScreen(
     allQuotesForConversion: List<QuoteEntity> = emptyList(),
     onEditQuote: (QuoteEntity) -> Unit = {},
     onUpdateQuote: (QuoteEntity) -> Unit,
+    onDeleteQuote: (QuoteEntity) -> Unit = {},
     onExportPdf: (QuoteEntity, String) -> Unit
 ) {
     val context = LocalContext.current
@@ -5199,6 +5397,19 @@ fun HistoryScreen(
                                                 Icons.Filled.Edit,
                                                 contentDescription = tr(lang, "Edit Quote", "Editar cotización"),
                                                 tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                    }
+                                    if (q.status == "Pendiente") {
+                                        IconButton(
+                                            onClick = { onDeleteQuote(q) },
+                                            modifier = Modifier.size(32.dp)
+                                        ) {
+                                            Icon(
+                                                Icons.Filled.Delete,
+                                                contentDescription = tr(lang, "Delete Pending Quote", "Borrar cotización pendiente"),
+                                                tint = MaterialTheme.colorScheme.error,
                                                 modifier = Modifier.size(18.dp)
                                             )
                                         }
@@ -5642,6 +5853,11 @@ object ProPlanManager {
     private const val KEY_CUSTOM_TERMS_ES = "pro_pdf_custom_terms_es"
     private const val KEY_CUSTOM_TERMS_EN = "pro_pdf_custom_terms_en"
     private const val KEY_VALIDITY_DAYS = "pro_pdf_validity_days"
+    private const val KEY_DEPOSIT_PCT = "pro_pdf_deposit_pct"
+    private const val KEY_MID_PCT = "pro_pdf_mid_pct"
+    private const val KEY_FINAL_PCT = "pro_pdf_final_pct"
+    private const val KEY_FOOTER_ES = "pro_pdf_footer_es"
+    private const val KEY_FOOTER_EN = "pro_pdf_footer_en"
 
     fun isProActive(context: Context): Boolean =
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -5662,6 +5878,18 @@ object ProPlanManager {
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .getInt(KEY_VALIDITY_DAYS, 30)
 
+    fun getDepositPercent(context: Context): Int =
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getInt(KEY_DEPOSIT_PCT, 50)
+
+    fun getMidPercent(context: Context): Int =
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getInt(KEY_MID_PCT, 0)
+
+    fun getFinalPercent(context: Context): Int =
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getInt(KEY_FINAL_PCT, 50)
+
     fun getCustomTermsEs(context: Context): String =
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .getString(
@@ -5676,12 +5904,46 @@ object ProPlanManager {
                 "Commercial terms: 50% deposit upon approval and balance upon completion/final inspection. Includes 1-year workmanship warranty on supplied work. Any scope changes outside this estimate require prior written approval."
             ) ?: ""
 
+    fun getFooterEs(context: Context): String =
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getString(
+                KEY_FOOTER_ES,
+                "Forma de pago: 50% anticipo / 50% al terminar. Sujeto a inspección y aprobación por escrito de extras."
+            ) ?: ""
+
+    fun getFooterEn(context: Context): String =
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getString(
+                KEY_FOOTER_EN,
+                "Payment schedule: 50% deposit / 50% upon completion. Change orders require written approval."
+            ) ?: ""
+
+    fun buildPaymentScheduleText(context: Context, lang: String): String {
+        val dep = getDepositPercent(context)
+        val mid = getMidPercent(context)
+        val fin = getFinalPercent(context)
+        val customFooter = if (lang == "es") getFooterEs(context).trim() else getFooterEn(context).trim()
+        val pctSummary = if (mid > 0) {
+            if (lang == "es") "Pagos: $dep% anticipo · $mid% avance · $fin% entrega"
+            else "Payments: $dep% deposit · $mid% progress · $fin% completion"
+        } else {
+            if (lang == "es") "Pagos: $dep% anticipo · $fin% contra entrega"
+            else "Payments: $dep% deposit · $fin% upon completion"
+        }
+        return if (customFooter.isNotBlank()) "$pctSummary · $customFooter" else pctSummary
+    }
+
     fun savePdfTemplateConfig(
         context: Context,
         templateId: String,
         validityDays: Int,
         termsEs: String,
-        termsEn: String
+        termsEn: String,
+        depositPct: Int = getDepositPercent(context),
+        midPct: Int = getMidPercent(context),
+        finalPct: Int = getFinalPercent(context),
+        footerEs: String = getFooterEs(context),
+        footerEn: String = getFooterEn(context)
     ) {
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
@@ -5689,6 +5951,11 @@ object ProPlanManager {
             .putInt(KEY_VALIDITY_DAYS, validityDays.coerceIn(1, 365))
             .putString(KEY_CUSTOM_TERMS_ES, termsEs.trim())
             .putString(KEY_CUSTOM_TERMS_EN, termsEn.trim())
+            .putInt(KEY_DEPOSIT_PCT, depositPct.coerceIn(0, 100))
+            .putInt(KEY_MID_PCT, midPct.coerceIn(0, 100))
+            .putInt(KEY_FINAL_PCT, finalPct.coerceIn(0, 100))
+            .putString(KEY_FOOTER_ES, footerEs.trim())
+            .putString(KEY_FOOTER_EN, footerEn.trim())
             .apply()
     }
 }
@@ -7514,8 +7781,68 @@ fun SettingsScreen(
             }
         }
 
+        var depositPctStr by remember { mutableStateOf(ProPlanManager.getDepositPercent(context).toString()) }
+        var midPctStr by remember { mutableStateOf(ProPlanManager.getMidPercent(context).toString()) }
+        var finalPctStr by remember { mutableStateOf(ProPlanManager.getFinalPercent(context).toString()) }
+        var footerEsInput by remember { mutableStateOf(ProPlanManager.getFooterEs(context)) }
+        var footerEnInput by remember { mutableStateOf(ProPlanManager.getFooterEn(context)) }
+
+        HorizontalDivider(Modifier.padding(vertical = 4.dp))
+        Text(tr(lang, "PDF Footer & Payment Split (%)", "Pie de Página PDF y % de Pagos"), style = MaterialTheme.typography.titleLarge)
+        Card(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    OutlinedTextField(
+                        value = depositPctStr,
+                        onValueChange = { depositPctStr = it.filter { ch -> ch.isDigit() }.take(3) },
+                        label = { Text(tr(lang, "Deposit %", "Anticipo %")) },
+                        modifier = Modifier.weight(1f),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        singleLine = true
+                    )
+                    OutlinedTextField(
+                        value = midPctStr,
+                        onValueChange = { midPctStr = it.filter { ch -> ch.isDigit() }.take(3) },
+                        label = { Text(tr(lang, "Progress %", "Avance %")) },
+                        modifier = Modifier.weight(1f),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        singleLine = true
+                    )
+                    OutlinedTextField(
+                        value = finalPctStr,
+                        onValueChange = { finalPctStr = it.filter { ch -> ch.isDigit() }.take(3) },
+                        label = { Text(tr(lang, "Final %", "Final %")) },
+                        modifier = Modifier.weight(1f),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        singleLine = true
+                    )
+                }
+                OutlinedTextField(
+                    value = if (lang == "es") footerEsInput else footerEnInput,
+                    onValueChange = { txt ->
+                        if (lang == "es") footerEsInput = txt else footerEnInput = txt
+                    },
+                    label = { Text(tr(lang, "Custom PDF Footer / Payment Terms", "Pie de página PDF / Condiciones de pago")) },
+                    modifier = Modifier.fillMaxWidth(),
+                    minLines = 2
+                )
+            }
+        }
+
         Button(
             onClick = {
+                ProPlanManager.savePdfTemplateConfig(
+                    context = context,
+                    templateId = ProPlanManager.getTemplateId(context),
+                    validityDays = ProPlanManager.getValidityDays(context),
+                    termsEs = ProPlanManager.getCustomTermsEs(context),
+                    termsEn = ProPlanManager.getCustomTermsEn(context),
+                    depositPct = depositPctStr.toIntOrNull() ?: 50,
+                    midPct = midPctStr.toIntOrNull() ?: 0,
+                    finalPct = finalPctStr.toIntOrNull() ?: 50,
+                    footerEs = footerEsInput,
+                    footerEn = footerEnInput
+                )
                 if (e >= 0 && h >= 0 && r >= 0 && o >= 0 && m in 0.0..90.0 && min >= 0) {
                     onSave(
                         EstimateSettings(
