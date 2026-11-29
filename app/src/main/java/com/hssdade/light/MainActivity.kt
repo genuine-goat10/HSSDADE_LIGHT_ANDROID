@@ -863,6 +863,9 @@ fun ApexBidApp(
                     }
                     8 -> ToolsScreen(
                         lang = lang,
+                        quotes = quotes,
+                        appointments = appointments,
+                        settings = settings,
                         isTablet = isTabletLandscape,
                         onOpenConduitModal = {
                             editingQuote = null
@@ -2338,6 +2341,144 @@ fun ScheduleAndRoutesScreen(
                                     Text(tr(lang, "Calendar", "Calendario"), maxLines = 1, style = MaterialTheme.typography.labelMedium)
                                 }
                             }
+                        }
+                    }
+                }
+            }
+
+            // Pro Feature #2: Advanced Profitability Report
+            val money = remember { NumberFormat.getCurrencyInstance(Locale.US) }
+            val billedQuotes = remember(quotes) { quotes.filter { it.status == "Facturada" } }
+            val approvedQuotes = remember(quotes) { quotes.filter { it.status == "Aprobada" } }
+            val grossRevenue = remember(billedQuotes, approvedQuotes) {
+                val billedSum = billedQuotes.sumOf { it.total }
+                if (billedSum > 0.0) billedSum else approvedQuotes.sumOf { it.total }
+            }
+            val estOperatingCost = remember(grossRevenue, settings) {
+                val marginRatio = (settings.marginPercent / 100.0).coerceIn(0.0, 0.85)
+                grossRevenue * (1.0 - marginRatio)
+            }
+            val estNetProfit = remember(grossRevenue, estOperatingCost) {
+                (grossRevenue - estOperatingCost).coerceAtLeast(0.0)
+            }
+            val avgTicket = remember(billedQuotes, approvedQuotes) {
+                val sourceList = if (billedQuotes.isNotEmpty()) billedQuotes else approvedQuotes
+                if (sourceList.isNotEmpty()) sourceList.sumOf { it.total } / sourceList.size else 0.0
+            }
+            val completedApptsCount = remember(appointments) {
+                appointments.count { it.status == "Completada" }
+            }
+
+            Card(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Icon(Icons.Filled.Analytics, contentDescription = null, tint = MaterialTheme.colorScheme.secondary)
+                            Text(
+                                tr(lang, "Advanced Profitability Report", "Reporte Avanzado de Rentabilidad"),
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        Surface(
+                            color = if (proPreviewUnlocked) Color(0xFF2D8A78).copy(alpha = 0.2f) else MaterialTheme.colorScheme.secondaryContainer,
+                            shape = RoundedCornerShape(6.dp)
+                        ) {
+                            Text(
+                                text = if (proPreviewUnlocked) tr(lang, "PRO UNLOCKED", "PRO ACTIVO") else "PRO",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = if (proPreviewUnlocked) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                            )
+                        }
+                    }
+
+                    if (!proPreviewUnlocked) {
+                        Text(
+                            tr(
+                                lang,
+                                "Unlock net profit estimation, operating cost breakdown, and average job ticket insights.",
+                                "Activa el Plan Pro para ver estimación de ganancia neta, costos operativos y ticket promedio por trabajo."
+                            ),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    } else {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Surface(
+                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                                shape = RoundedCornerShape(8.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Column(Modifier.padding(10.dp)) {
+                                    Text(
+                                        tr(lang, "Est. Profit", "Ganancia Est."),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Text(
+                                        money.format(estNetProfit),
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.secondary
+                                    )
+                                }
+                            }
+                            Surface(
+                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                                shape = RoundedCornerShape(8.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Column(Modifier.padding(10.dp)) {
+                                    Text(
+                                        tr(lang, "Est. Cost", "Costo Est."),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Text(
+                                        money.format(estOperatingCost),
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                            }
+                        }
+
+                        Text(
+                            text = tr(
+                                lang,
+                                "Revenue basis: ${money.format(grossRevenue)} · Avg job: ${money.format(avgTicket)} · Completed visits: $completedApptsCount/${appointments.size}",
+                                "Base ingresos: ${money.format(grossRevenue)} · Ticket prom.: ${money.format(avgTicket)} · Citas completadas: $completedApptsCount/${appointments.size}"
+                            ),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+
+                        OutlinedButton(
+                            onClick = {
+                                val reportText = if (lang == "es") {
+                                    "Reporte de Rentabilidad (${settings.brandName}): Base ingresos ${money.format(grossRevenue)} | Costo est. ${money.format(estOperatingCost)} | Ganancia neta est. ${money.format(estNetProfit)} | Ticket prom. ${money.format(avgTicket)} | Citas completadas $completedApptsCount/${appointments.size}."
+                                } else {
+                                    "Profitability Report (${settings.brandName}): Revenue basis ${money.format(grossRevenue)} | Est. cost ${money.format(estOperatingCost)} | Est. net profit ${money.format(estNetProfit)} | Avg job ${money.format(avgTicket)} | Completed visits $completedApptsCount/${appointments.size}."
+                                }
+                                clipboard.setText(AnnotatedString(reportText))
+                                Toast.makeText(
+                                    context,
+                                    tr(lang, "Profitability summary copied", "Resumen de rentabilidad copiado"),
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Icon(Icons.Filled.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(tr(lang, "Copy Profitability Summary", "Copiar Resumen de Rentabilidad"))
                         }
                     }
                 }
@@ -5628,15 +5769,83 @@ data class EstimateSettings(
     }
 }
 
+object ProPlanManager {
+    private const val PREFS_NAME = "apexbid_pro_plan"
+    private const val KEY_PRO_ACTIVE = "pro_active_preview"
+    private const val KEY_TEMPLATE_ID = "pro_pdf_template_id"
+    private const val KEY_CUSTOM_TERMS_ES = "pro_pdf_custom_terms_es"
+    private const val KEY_CUSTOM_TERMS_EN = "pro_pdf_custom_terms_en"
+    private const val KEY_VALIDITY_DAYS = "pro_pdf_validity_days"
+
+    fun isProActive(context: Context): Boolean =
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getBoolean(KEY_PRO_ACTIVE, false)
+
+    fun setProActive(context: Context, active: Boolean) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_PRO_ACTIVE, active)
+            .apply()
+    }
+
+    fun getTemplateId(context: Context): String =
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getString(KEY_TEMPLATE_ID, "commercial") ?: "commercial"
+
+    fun getValidityDays(context: Context): Int =
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getInt(KEY_VALIDITY_DAYS, 30)
+
+    fun getCustomTermsEs(context: Context): String =
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getString(
+                KEY_CUSTOM_TERMS_ES,
+                "Condiciones comerciales: 50% de anticipo al aprobar la orden y saldo contra entrega/inspección final. Incluye garantía de mano de obra de 1 año en materiales suministrados. Trabajos adicionales fuera del alcance cotizado se aprueban por escrito antes de ejecutarse."
+            ) ?: ""
+
+    fun getCustomTermsEn(context: Context): String =
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getString(
+                KEY_CUSTOM_TERMS_EN,
+                "Commercial terms: 50% deposit upon approval and balance upon completion/final inspection. Includes 1-year workmanship warranty on supplied work. Any scope changes outside this estimate require prior written approval."
+            ) ?: ""
+
+    fun savePdfTemplateConfig(
+        context: Context,
+        templateId: String,
+        validityDays: Int,
+        termsEs: String,
+        termsEn: String
+    ) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_TEMPLATE_ID, templateId)
+            .putInt(KEY_VALIDITY_DAYS, validityDays.coerceIn(1, 365))
+            .putString(KEY_CUSTOM_TERMS_ES, termsEs.trim())
+            .putString(KEY_CUSTOM_TERMS_EN, termsEn.trim())
+            .apply()
+    }
+}
+
 @Composable
 fun ToolsScreen(
     lang: String,
+    quotes: List<QuoteEntity> = emptyList(),
+    appointments: List<AppointmentEntity> = emptyList(),
+    settings: EstimateSettings = EstimateSettings(),
     isTablet: Boolean,
     onOpenConduitModal: () -> Unit
 ) {
     val context = LocalContext.current
-    var proPreviewUnlocked by remember { mutableStateOf(false) }
+    val clipboard = LocalClipboardManager.current
+    var proPreviewUnlocked by remember { mutableStateOf(ProPlanManager.isProActive(context)) }
     var showConduitDialog by remember { mutableStateOf(false) }
+
+    // Commercial / Custom PDF Template state (Pro Feature #1)
+    var selectedTemplateId by remember { mutableStateOf(ProPlanManager.getTemplateId(context)) }
+    var validityDaysStr by remember { mutableStateOf(ProPlanManager.getValidityDays(context).toString()) }
+    var customTermsEs by remember { mutableStateOf(ProPlanManager.getCustomTermsEs(context)) }
+    var customTermsEn by remember { mutableStateOf(ProPlanManager.getCustomTermsEn(context)) }
 
     // Voltage Drop Calculator state (1-phase 120V / 240V)
     var voltageStr by remember { mutableStateOf("240") }
@@ -5649,16 +5858,42 @@ fun ToolsScreen(
     val distFt = (distanceFtStr.toDoubleOrNull() ?: 0.0).coerceAtLeast(0.0)
     val wireSpec = NecConduitTables.wireGauges.getOrElse(selectedGaugeIdx) { NecConduitTables.wireGauges[3] }
 
-    // Copper K ≈ 12.9 circular mil-ohms/ft; approximate CM by gauge index for quick field check
     val cmByIndex = listOf(
         4110.0, 6530.0, 10380.0, 16510.0, 26240.0, 41740.0, 52620.0, 66360.0, 83690.0,
         105600.0, 133100.0, 167800.0, 211600.0, 250000.0, 300000.0, 350000.0, 400000.0, 500000.0
     )
     val circMils = cmByIndex.getOrElse(selectedGaugeIdx) { 16510.0 }
-    // Single-phase 2-wire voltage drop: VD = (2 * K * I * L) / CM
     val voltageDropVolts = (2.0 * 12.9 * amps * distFt) / circMils
     val voltageDropPct = (voltageDropVolts / voltage) * 100.0
     val isDropGood = voltageDropPct <= 3.0
+
+    fun applyPresetTemplate(id: String) {
+        selectedTemplateId = id
+        when (id) {
+            "commercial" -> {
+                validityDaysStr = "30"
+                customTermsEs = "Propuesta comercial: 50% de anticipo para programación/materiales, 40% al completar canalización/cableado y 10% contra entrega y pruebas finales. Incluye garantía de 1 año en mano de obra."
+                customTermsEn = "Commercial bid: 50% deposit for scheduling/materials, 40% upon rough-in completion, and 10% upon final testing/handover. Includes 1-year workmanship warranty."
+            }
+            "residential" -> {
+                validityDaysStr = "15"
+                customTermsEs = "Cotización residencial: Pago al finalizar el trabajo y verificar el correcto funcionamiento de los equipos/circuitos intervenidos. Garantía de 1 año en mano de obra."
+                customTermsEn = "Residential estimate: Payment due upon job completion and verification of installed devices/circuits. Includes 1-year workmanship warranty."
+            }
+            else -> {
+                validityDaysStr = "14"
+                customTermsEs = "Servicio y mantenimiento preventivo: Facturación al cierre de la visita técnica. Incluye diagnóstico, pruebas operativas y reporte del estado del sistema."
+                customTermsEn = "Service & preventative maintenance: Billed upon completion of service visit. Includes diagnostics, operational testing, and system condition notes."
+            }
+        }
+        ProPlanManager.savePdfTemplateConfig(
+            context = context,
+            templateId = selectedTemplateId,
+            validityDays = validityDaysStr.toIntOrNull() ?: 30,
+            termsEs = customTermsEs,
+            termsEn = customTermsEn
+        )
+    }
 
     if (showConduitDialog) {
         ConduitFillCalculatorDialog(
@@ -5829,11 +6064,12 @@ fun ToolsScreen(
     val monetizationRoadmapCol: @Composable () -> Unit = {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text(
-                tr(lang, "Monetization & Pro Modules Lab", "Laboratorio de Funciones y Monetización"),
+                tr(lang, "Pro Plan & Commercial PDF Templates", "Plan Pro y Plantillas PDF Comerciales"),
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold
             )
 
+            // Plan Pro Status & Toggle Card
             Card(
                 Modifier.fillMaxWidth(),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f))
@@ -5847,68 +6083,213 @@ fun ToolsScreen(
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Icon(Icons.Filled.WorkspacePremium, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                             Text(
-                                tr(lang, "ApexBid Pro Architecture", "Base para Planes / Pro (Futuro)"),
+                                if (proPreviewUnlocked) tr(lang, "ApexBid Pro · Active", "Plan Pro · Activo")
+                                else tr(lang, "ApexBid Pro · Preview Mode", "Plan Pro · Modo Prueba"),
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.Bold
                             )
                         }
                         Switch(
                             checked = proPreviewUnlocked,
-                            onCheckedChange = { proPreviewUnlocked = it }
+                            onCheckedChange = { enabled ->
+                                proPreviewUnlocked = enabled
+                                ProPlanManager.setProActive(context, enabled)
+                            }
                         )
                     }
                     Text(
                         tr(
                             lang,
-                            "Use this sandbox to prototype future paid features (e.g., Google Play Billing subscriptions or one-time Pro unlocks) while keeping core quoting & invoicing fast and reliable.",
-                            "Usa este espacio para ir probando funciones futuras de monetización (por ejemplo, suscripción mensual/anual o desbloqueo Pro en Google Play) sin frenar el flujo básico de cotizar y facturar."
+                            "Persistent Pro state ready for future Google Play Billing integration. Toggle to test Pro tools like Commercial & Custom PDF Templates.",
+                            "Estado Pro persistente listo para conectar Google Play Billing a futuro. Actívalo para probar plantillas PDF comerciales y personalizadas."
                         ),
                         style = MaterialTheme.typography.bodySmall
                     )
+                }
+            }
 
-                    val modules = listOf(
-                        Triple(
-                            tr(lang, "Multi-Wire Mixed Conduit Fill", "Llenado de Tubería con Cables Mezclados"),
-                            tr(lang, "Combine #12, #10, #8 & grounds in one pipe.", "Mezcla calibres #12, #10, #8 y tierras en un mismo tubo."),
-                            true
-                        ),
-                        Triple(
-                            tr(lang, "Custom Commercial PDF Templates", "Plantillas PDF Comerciales / Personalizadas"),
-                            tr(lang, "Multi-page scope & custom terms blocks.", "Alcance extendido y bloques de condiciones avanzadas."),
-                            false
-                        ),
-                        Triple(
-                            tr(lang, "Crew & Route Analytics Export", "Reportes Avanzados de Cuadrilla y Ruta"),
-                            tr(lang, "Profitability & job-cost breakdown exports.", "Exportación detallada de rentabilidad y costos por trabajo."),
-                            false
+            // Pro Feature #1: Commercial / Custom PDF Templates
+            Card(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Icon(Icons.Filled.PictureAsPdf, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                            Text(
+                                tr(lang, "Commercial & Custom PDF Templates", "Plantillas PDF Comerciales / Personalizadas"),
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        Surface(
+                            color = if (proPreviewUnlocked) Color(0xFF2D8A78).copy(alpha = 0.2f) else MaterialTheme.colorScheme.secondaryContainer,
+                            shape = RoundedCornerShape(6.dp)
+                        ) {
+                            Text(
+                                text = if (proPreviewUnlocked) tr(lang, "PRO UNLOCKED", "PRO ACTIVO") else "PRO",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = if (proPreviewUnlocked) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                            )
+                        }
+                    }
+
+                    if (!proPreviewUnlocked) {
+                        Text(
+                            tr(
+                                lang,
+                                "Unlock Commercial & Custom PDF Templates to customize payment milestones, warranty terms, and quote validity blocks.",
+                                "Activa el interruptor de Plan Pro arriba para configurar plantillas comerciales, vigencia de cotización y condiciones personalizadas para tus PDFs."
+                            ),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                    )
-
-                    modules.forEach { (mTitle, mDesc, isIncludedFree) ->
-                        val active = isIncludedFree || proPreviewUnlocked
+                        Button(
+                            onClick = {
+                                proPreviewUnlocked = true
+                                ProPlanManager.setProActive(context, true)
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Icon(Icons.Filled.LockOpen, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(tr(lang, "Enable Pro Preview", "Activar Vista Previa Pro"))
+                        }
+                    } else {
+                        Text(
+                            tr(lang, "Select PDF Template Style:", "Estilo de plantilla PDF:"),
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold
+                        )
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.8f), RoundedCornerShape(8.dp))
-                                .padding(10.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            Column(Modifier.weight(1f).padding(end = 8.dp)) {
-                                Text(mTitle, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
-                                Text(mDesc, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
-                            Surface(
-                                color = if (active) Color(0xFF2D8A78).copy(alpha = 0.2f) else MaterialTheme.colorScheme.surfaceVariant,
-                                shape = RoundedCornerShape(6.dp)
-                            ) {
-                                Text(
-                                    text = if (active) tr(lang, "Ready", "Activo") else tr(lang, "Pro Idea", "Plan Pro"),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = if (active) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                            listOf(
+                                "commercial" to tr(lang, "Commercial Bid", "Comercial / Obra"),
+                                "residential" to tr(lang, "Residential", "Residencial"),
+                                "service" to tr(lang, "Service & PM", "Servicio / Mto.")
+                            ).forEach { (id, label) ->
+                                FilterChip(
+                                    selected = selectedTemplateId == id,
+                                    onClick = { applyPresetTemplate(id) },
+                                    label = { Text(label, style = MaterialTheme.typography.labelSmall) }
                                 )
+                            }
+                        }
+
+                        OutlinedTextField(
+                            value = validityDaysStr,
+                            onValueChange = { validityDaysStr = it.filter { c -> c.isDigit() }.take(3) },
+                            label = { Text(tr(lang, "Quote Validity (days)", "Vigencia de cotización (días)")) },
+                            modifier = Modifier.fillMaxWidth(),
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            singleLine = true
+                        )
+
+                        OutlinedTextField(
+                            value = if (lang == "es") customTermsEs else customTermsEn,
+                            onValueChange = { updatedText ->
+                                if (lang == "es") customTermsEs = updatedText else customTermsEn = updatedText
+                            },
+                            label = {
+                                Text(
+                                    tr(
+                                        lang,
+                                        "Custom Commercial Terms & Scope Block",
+                                        "Condiciones comerciales y alcance personalizado"
+                                    )
+                                )
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                            minLines = 3,
+                            maxLines = 5
+                        )
+
+                        val formattedBlock = remember(lang, selectedTemplateId, validityDaysStr, customTermsEs, customTermsEn) {
+                            val days = (validityDaysStr.toIntOrNull() ?: 30).coerceIn(1, 365)
+                            val terms = if (lang == "es") customTermsEs.trim() else customTermsEn.trim()
+                            if (lang == "es") {
+                                "Vigencia: $days días · $terms"
+                            } else {
+                                "Valid for: $days days · $terms"
+                            }
+                        }
+
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(
+                                onClick = {
+                                    ProPlanManager.savePdfTemplateConfig(
+                                        context = context,
+                                        templateId = selectedTemplateId,
+                                        validityDays = validityDaysStr.toIntOrNull() ?: 30,
+                                        termsEs = customTermsEs,
+                                        termsEn = customTermsEn
+                                    )
+                                    Toast.makeText(
+                                        context,
+                                        tr(lang, "PDF template saved", "Plantilla PDF guardada"),
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                },
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(Icons.Filled.Save, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text(tr(lang, "Save", "Guardar"))
+                            }
+                            Button(
+                                onClick = {
+                                    ProPlanManager.savePdfTemplateConfig(
+                                        context = context,
+                                        templateId = selectedTemplateId,
+                                        validityDays = validityDaysStr.toIntOrNull() ?: 30,
+                                        termsEs = customTermsEs,
+                                        termsEn = customTermsEn
+                                    )
+                                    val draft = loadNewQuoteDraft(context)
+                                    val prevNotes = draft?.optString("notes", "").orEmpty()
+                                    val mergedNotes = listOfNotNull(
+                                        prevNotes.takeIf { it.isNotBlank() },
+                                        formattedBlock
+                                    ).joinToString(" · ")
+                                    saveNewQuoteDraft(
+                                        context = context,
+                                        client = draft?.optString("client", "").orEmpty(),
+                                        clientPhone = draft?.optString("clientPhone", "").orEmpty(),
+                                        clientEmail = draft?.optString("clientEmail", "").orEmpty(),
+                                        clientAddress = draft?.optString("clientAddress", "").orEmpty(),
+                                        selectedQuantities = emptyMap(),
+                                        selectedHours = emptyMap(),
+                                        selectedMaterials = emptyMap(),
+                                        selectedAdjustments = emptyMap(),
+                                        descEs = draft?.optString("descEs", "").orEmpty(),
+                                        descEn = draft?.optString("descEn", "").orEmpty(),
+                                        notes = mergedNotes,
+                                        qty = draft?.optString("qty", "1").orEmpty().ifBlank { "1" },
+                                        extraMaterials = draft?.optString("extraMaterials", "0").orEmpty().ifBlank { "0" },
+                                        taxOrPermit = draft?.optString("taxOrPermit", "0").orEmpty().ifBlank { "0" },
+                                        photoUris = emptyList()
+                                    )
+                                    clipboard.setText(AnnotatedString(formattedBlock))
+                                    Toast.makeText(
+                                        context,
+                                        tr(lang, "Template added to quote & copied", "Plantilla añadida a Cotizar y copiada"),
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                    onOpenConduitModal()
+                                },
+                                modifier = Modifier.weight(1.3f)
+                            ) {
+                                Icon(Icons.Filled.PlaylistAddCheck, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text(tr(lang, "Apply to Quote", "Usar en Cotizar"))
                             }
                         }
                     }
@@ -5924,15 +6305,15 @@ fun ToolsScreen(
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         Text(
-            tr(lang, "Electrical Tools & Pro Lab", "Herramientas y Laboratorio Pro"),
+            tr(lang, "Electrical Tools & Pro Plan", "Herramientas y Plan Pro"),
             style = MaterialTheme.typography.titleLarge
         )
 
         if (isTablet) {
             Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                Box(Modifier.weight(1.15f)) { fieldToolsCol() }
+                Box(Modifier.weight(1.1f)) { fieldToolsCol() }
                 VerticalDivider()
-                Box(Modifier.weight(1f)) { monetizationRoadmapCol() }
+                Box(Modifier.weight(1.15f)) { monetizationRoadmapCol() }
             }
         } else {
             fieldToolsCol()
