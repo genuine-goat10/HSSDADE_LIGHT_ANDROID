@@ -2346,143 +2346,6 @@ fun ScheduleAndRoutesScreen(
                 }
             }
 
-            // Pro Feature #2: Advanced Profitability Report
-            val money = remember { NumberFormat.getCurrencyInstance(Locale.US) }
-            val billedQuotes = remember(quotes) { quotes.filter { it.status == "Facturada" } }
-            val approvedQuotes = remember(quotes) { quotes.filter { it.status == "Aprobada" } }
-            val grossRevenue = remember(billedQuotes, approvedQuotes) {
-                val billedSum = billedQuotes.sumOf { it.total }
-                if (billedSum > 0.0) billedSum else approvedQuotes.sumOf { it.total }
-            }
-            val estOperatingCost = remember(grossRevenue, settings) {
-                val marginRatio = (settings.marginPercent / 100.0).coerceIn(0.0, 0.85)
-                grossRevenue * (1.0 - marginRatio)
-            }
-            val estNetProfit = remember(grossRevenue, estOperatingCost) {
-                (grossRevenue - estOperatingCost).coerceAtLeast(0.0)
-            }
-            val avgTicket = remember(billedQuotes, approvedQuotes) {
-                val sourceList = if (billedQuotes.isNotEmpty()) billedQuotes else approvedQuotes
-                if (sourceList.isNotEmpty()) sourceList.sumOf { it.total } / sourceList.size else 0.0
-            }
-            val completedApptsCount = remember(appointments) {
-                appointments.count { it.status == "Completada" }
-            }
-
-            Card(Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(
-                        Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Icon(Icons.Filled.Analytics, contentDescription = null, tint = MaterialTheme.colorScheme.secondary)
-                            Text(
-                                tr(lang, "Advanced Profitability Report", "Reporte Avanzado de Rentabilidad"),
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
-                        Surface(
-                            color = if (proPreviewUnlocked) Color(0xFF2D8A78).copy(alpha = 0.2f) else MaterialTheme.colorScheme.secondaryContainer,
-                            shape = RoundedCornerShape(6.dp)
-                        ) {
-                            Text(
-                                text = if (proPreviewUnlocked) tr(lang, "PRO UNLOCKED", "PRO ACTIVO") else "PRO",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = if (proPreviewUnlocked) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
-                            )
-                        }
-                    }
-
-                    if (!proPreviewUnlocked) {
-                        Text(
-                            tr(
-                                lang,
-                                "Unlock net profit estimation, operating cost breakdown, and average job ticket insights.",
-                                "Activa el Plan Pro para ver estimación de ganancia neta, costos operativos y ticket promedio por trabajo."
-                            ),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    } else {
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Surface(
-                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
-                                shape = RoundedCornerShape(8.dp),
-                                modifier = Modifier.weight(1f)
-                            ) {
-                                Column(Modifier.padding(10.dp)) {
-                                    Text(
-                                        tr(lang, "Est. Profit", "Ganancia Est."),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                    Text(
-                                        money.format(estNetProfit),
-                                        style = MaterialTheme.typography.titleMedium,
-                                        fontWeight = FontWeight.Bold,
-                                        color = MaterialTheme.colorScheme.secondary
-                                    )
-                                }
-                            }
-                            Surface(
-                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
-                                shape = RoundedCornerShape(8.dp),
-                                modifier = Modifier.weight(1f)
-                            ) {
-                                Column(Modifier.padding(10.dp)) {
-                                    Text(
-                                        tr(lang, "Est. Cost", "Costo Est."),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                    Text(
-                                        money.format(estOperatingCost),
-                                        style = MaterialTheme.typography.titleMedium,
-                                        fontWeight = FontWeight.Bold,
-                                        color = MaterialTheme.colorScheme.primary
-                                    )
-                                }
-                            }
-                        }
-
-                        Text(
-                            text = tr(
-                                lang,
-                                "Revenue basis: ${money.format(grossRevenue)} · Avg job: ${money.format(avgTicket)} · Completed visits: $completedApptsCount/${appointments.size}",
-                                "Base ingresos: ${money.format(grossRevenue)} · Ticket prom.: ${money.format(avgTicket)} · Citas completadas: $completedApptsCount/${appointments.size}"
-                            ),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-
-                        OutlinedButton(
-                            onClick = {
-                                val reportText = if (lang == "es") {
-                                    "Reporte de Rentabilidad (${settings.brandName}): Base ingresos ${money.format(grossRevenue)} | Costo est. ${money.format(estOperatingCost)} | Ganancia neta est. ${money.format(estNetProfit)} | Ticket prom. ${money.format(avgTicket)} | Citas completadas $completedApptsCount/${appointments.size}."
-                                } else {
-                                    "Profitability Report (${settings.brandName}): Revenue basis ${money.format(grossRevenue)} | Est. cost ${money.format(estOperatingCost)} | Est. net profit ${money.format(estNetProfit)} | Avg job ${money.format(avgTicket)} | Completed visits $completedApptsCount/${appointments.size}."
-                                }
-                                clipboard.setText(AnnotatedString(reportText))
-                                Toast.makeText(
-                                    context,
-                                    tr(lang, "Profitability summary copied", "Resumen de rentabilidad copiado"),
-                                    Toast.LENGTH_SHORT
-                                ).show()
-                            },
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Icon(Icons.Filled.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text(tr(lang, "Copy Profitability Summary", "Copiar Resumen de Rentabilidad"))
-                        }
-                    }
-                }
-            }
         }
     }
 
@@ -6295,6 +6158,144 @@ fun ToolsScreen(
                     }
                 }
             }
+            // Pro Feature #2: Advanced Profitability Report
+            val money = remember { NumberFormat.getCurrencyInstance(Locale.US) }
+            val billedQuotes = remember(quotes) { quotes.filter { it.status == "Facturada" } }
+            val approvedQuotes = remember(quotes) { quotes.filter { it.status == "Aprobada" } }
+            val grossRevenue = remember(billedQuotes, approvedQuotes) {
+                val billedSum = billedQuotes.sumOf { it.total }
+                if (billedSum > 0.0) billedSum else approvedQuotes.sumOf { it.total }
+            }
+            val estOperatingCost = remember(grossRevenue, settings) {
+                val marginRatio = (settings.marginPercent / 100.0).coerceIn(0.0, 0.85)
+                grossRevenue * (1.0 - marginRatio)
+            }
+            val estNetProfit = remember(grossRevenue, estOperatingCost) {
+                (grossRevenue - estOperatingCost).coerceAtLeast(0.0)
+            }
+            val avgTicket = remember(billedQuotes, approvedQuotes) {
+                val sourceList = if (billedQuotes.isNotEmpty()) billedQuotes else approvedQuotes
+                if (sourceList.isNotEmpty()) sourceList.sumOf { it.total } / sourceList.size else 0.0
+            }
+            val completedApptsCount = remember(appointments) {
+                appointments.count { it.status == "Completada" }
+            }
+
+            Card(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Icon(Icons.Filled.Analytics, contentDescription = null, tint = MaterialTheme.colorScheme.secondary)
+                            Text(
+                                tr(lang, "Advanced Profitability Report", "Reporte Avanzado de Rentabilidad"),
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        Surface(
+                            color = if (proPreviewUnlocked) Color(0xFF2D8A78).copy(alpha = 0.2f) else MaterialTheme.colorScheme.secondaryContainer,
+                            shape = RoundedCornerShape(6.dp)
+                        ) {
+                            Text(
+                                text = if (proPreviewUnlocked) tr(lang, "PRO UNLOCKED", "PRO ACTIVO") else "PRO",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = if (proPreviewUnlocked) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                            )
+                        }
+                    }
+
+                    if (!proPreviewUnlocked) {
+                        Text(
+                            tr(
+                                lang,
+                                "Unlock net profit estimation, operating cost breakdown, and average job ticket insights.",
+                                "Activa el Plan Pro para ver estimación de ganancia neta, costos operativos y ticket promedio por trabajo."
+                            ),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    } else {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Surface(
+                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                                shape = RoundedCornerShape(8.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Column(Modifier.padding(10.dp)) {
+                                    Text(
+                                        tr(lang, "Est. Profit", "Ganancia Est."),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Text(
+                                        money.format(estNetProfit),
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.secondary
+                                    )
+                                }
+                            }
+                            Surface(
+                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                                shape = RoundedCornerShape(8.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Column(Modifier.padding(10.dp)) {
+                                    Text(
+                                        tr(lang, "Est. Cost", "Costo Est."),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Text(
+                                        money.format(estOperatingCost),
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                            }
+                        }
+
+                        Text(
+                            text = tr(
+                                lang,
+                                "Revenue basis: ${money.format(grossRevenue)} · Avg job: ${money.format(avgTicket)} · Completed visits: $completedApptsCount/${appointments.size}",
+                                "Base ingresos: ${money.format(grossRevenue)} · Ticket prom.: ${money.format(avgTicket)} · Citas completadas: $completedApptsCount/${appointments.size}"
+                            ),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+
+                        OutlinedButton(
+                            onClick = {
+                                val reportText = if (lang == "es") {
+                                    "Reporte de Rentabilidad (${settings.brandName}): Base ingresos ${money.format(grossRevenue)} | Costo est. ${money.format(estOperatingCost)} | Ganancia neta est. ${money.format(estNetProfit)} | Ticket prom. ${money.format(avgTicket)} | Citas completadas $completedApptsCount/${appointments.size}."
+                                } else {
+                                    "Profitability Report (${settings.brandName}): Revenue basis ${money.format(grossRevenue)} | Est. cost ${money.format(estOperatingCost)} | Est. net profit ${money.format(estNetProfit)} | Avg job ${money.format(avgTicket)} | Completed visits $completedApptsCount/${appointments.size}."
+                                }
+                                clipboard.setText(AnnotatedString(reportText))
+                                Toast.makeText(
+                                    context,
+                                    tr(lang, "Profitability summary copied", "Resumen de rentabilidad copiado"),
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Icon(Icons.Filled.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(tr(lang, "Copy Profitability Summary", "Copiar Resumen de Rentabilidad"))
+                        }
+                    }
+                }
+            }
+
         }
     }
 
@@ -6321,6 +6322,7 @@ fun ToolsScreen(
         }
     }
 }
+
 
 @Composable
 fun SettingsScreen(
