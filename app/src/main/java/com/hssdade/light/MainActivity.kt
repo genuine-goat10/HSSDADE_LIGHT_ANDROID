@@ -791,7 +791,13 @@ fun ApexBidApp(
                         },
                         onDeleteQuote = { target ->
                             scope.launch {
-                                db.quoteDao().delete(target)
+                                withContext(Dispatchers.IO) {
+                                    db.openHelper.writableDatabase.delete(
+                                        "quotes",
+                                        "id = ?",
+                                        arrayOf(target.id.toString())
+                                    )
+                                }
                                 Toast.makeText(context, tr(lang, "Pending quote deleted", "Cotización pendiente eliminada"), Toast.LENGTH_SHORT).show()
                             }
                         },
