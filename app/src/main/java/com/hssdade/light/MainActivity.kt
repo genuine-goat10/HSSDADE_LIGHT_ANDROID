@@ -861,16 +861,14 @@ fun ApexBidApp(
                     6 -> BrandWatermarkBackground(enabled = settings.showWatermark, themeMode = settings.themeMode) {
                         BusinessOverviewScreen(lang, quotes, appointments, settings, isTabletLandscape)
                     }
-                    8 -> BrandWatermarkBackground(enabled = settings.showWatermark, themeMode = settings.themeMode) {
-                        ToolsScreen(
-                            lang = lang,
-                            isTablet = isTabletLandscape,
-                            onOpenConduitModal = {
-                                editingQuote = null
-                                tab = 2
-                            }
-                        )
-                    }
+                    8 -> ToolsScreen(
+                        lang = lang,
+                        isTablet = isTabletLandscape,
+                        onOpenConduitModal = {
+                            editingQuote = null
+                            tab = 2
+                        }
+                    )
                     7 -> SettingsScreen(
                         settings = settings,
                         onSave = { updated ->
