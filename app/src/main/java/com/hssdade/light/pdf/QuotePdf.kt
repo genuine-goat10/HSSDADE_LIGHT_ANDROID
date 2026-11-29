@@ -16,39 +16,20 @@ import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
 import androidx.core.content.FileProvider
-import com.hssdade.light.R
+import com.hssdade.light.ProPlanManager
 import com.hssdade.light.data.QuoteEntity
-import com.hssdade.light.data.ServiceCatalog
+import com.hssdade.light.extractExtraMaterialsFromObservations
+import com.hssdade.light.extractLineItemsMapFromObservations
+import com.hssdade.light.stripFinancialTags
 import java.io.File
 import java.io.FileOutputStream
 import java.text.NumberFormat
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
-import kotlin.math.roundToInt
-
-data class GeneratedPdf(
-    val fileName: String,
-    val uri: Uri?
-)
-
-private data class PdfLineItem(
-    val index: Int,
-    val title: String,
-    val subtitle: String,
-    val qty: Double,
-    val unitPrice: Double,
-    val subtotal: Double
-)
 
 object QuotePdf {
-
-    private fun t(lang: String, en: String, es: String): String = if (lang == "es") es else en
-
-    private fun formatQty(q: Double): String {
-        val rounded = (q * 100.0).roundToInt() / 100.0
-        return if (rounded % 1.0 == 0.0) rounded.toInt().toString() else rounded.toString()
-    }
+    data class GeneratedPdf(val fileName: String, val uri: Uri?)
 
     fun create(
         context: Context,
@@ -62,702 +43,371 @@ object QuotePdf {
         val doc = PdfDocument()
         val pageWidth = 612
         val pageHeight = 792
-        val margin = 38f
-        val contentWidth = pageWidth - margin * 2
+        val marginX = 40f
+        val contentWidth = pageWidth - marginX * 2
+        val bottomLimit = pageHeight - 64f
 
-        val primaryColor = Color.parseColor("#12394B")
-        val accentColor = Color.parseColor("#2A8573")
-        val softBg = Color.parseColor("#F4F8FA")
-        val zebraBg = Color.parseColor("#F9FBFD")
-        val borderColor = Color.parseColor("#D4E1E8")
-        val textDark = Color.parseColor("#1E293B")
-        val textMuted = Color.parseColor("#5A6B7C")
+        val isEs = languageCode == "es"
+        val isInvoice = quote.status == "Facturada"
+        val money = NumberFormat.getCurrencyInstance(Locale.US)
+        val dateFmt = SimpleDateFormat("MM/dd/yyyy", Locale.US)
 
-        val brandTitlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        val primaryColor = Color.parseColor("#145A72")
+        val secondaryColor = Color.parseColor("#2D8A78")
+        val darkText = Color.parseColor("#1B262C")
+        val mutedText = Color.parseColor("#5C6B73")
+        val lightBg = Color.parseColor("#F4F8FA")
+        val borderColor = Color.parseColor("#D5E1E6")
+
+        val titlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.WHITE
-            textSize = 18f
+            textSize = 20f
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
         }
-        val brandSubPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#D7ECF2")
-            textSize = 9.5f
-        }
-        val heroBannerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.WHITE
-            textSize = 22f
-            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        val subtitlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#DCEBF0")
+            textSize = 10.5f
         }
         val sectionPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = primaryColor
+            textSize = 12f
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        }
+        val boldBodyPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = darkText
             textSize = 10.5f
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
         }
         val bodyPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = textDark
-            textSize = 9.5f
-        }
-        val boldBodyPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = textDark
-            textSize = 9.5f
-            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            color = darkText
+            textSize = 10f
         }
         val mutedPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = textMuted
-            textSize = 8.5f
+            color = mutedText
+            textSize = 9f
         }
-        val boxFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = softBg
-            style = Paint.Style.FILL
+        val totalPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = primaryColor
+            textSize = 16f
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
         }
-        val zebraFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = zebraBg
-            style = Paint.Style.FILL
+
+        var pageNumber = 1
+        var pageInfo = PdfDocument.PageInfo.Builder(pageWidth, pageHeight, pageNumber).create()
+        var page = doc.startPage(pageInfo)
+        var canvas = page.canvas
+
+        fun drawFooterOnPage(c: Canvas, pNum: Int) {
+            val footerY = pageHeight - 36f
+            val linePaint = Paint().apply { color = borderColor; strokeWidth = 1f }
+            c.drawLine(marginX, footerY - 10f, pageWidth - marginX, footerY - 10f, linePaint)
+            val paymentFooter = ProPlanManager.buildPaymentScheduleText(context, languageCode)
+            val footerLines = wrapText(paymentFooter, mutedPaint, contentWidth - 65f)
+            var fy = footerY + 2f
+            footerLines.take(2).forEach { fl ->
+                c.drawText(fl, marginX, fy, mutedPaint)
+                fy += 11f
+            }
+            val pageStr = if (isEs) "Pág. $pNum" else "Page $pNum"
+            val pWidth = mutedPaint.measureText(pageStr)
+            c.drawText(pageStr, pageWidth - marginX - pWidth, footerY + 2f, mutedPaint)
         }
-        val boxStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+
+        fun startNewPage(): Float {
+            drawFooterOnPage(canvas, pageNumber)
+            doc.finishPage(page)
+            pageNumber++
+            pageInfo = PdfDocument.PageInfo.Builder(pageWidth, pageHeight, pageNumber).create()
+            page = doc.startPage(pageInfo)
+            canvas = page.canvas
+
+            val miniHeaderPaint = Paint().apply { color = primaryColor }
+            canvas.drawRect(0f, 0f, pageWidth.toFloat(), 44f, miniHeaderPaint)
+            val docLabel = if (isInvoice) (if (isEs) "FACTURA" else "INVOICE") else (if (isEs) "COTIZACIÓN" else "ESTIMATE")
+            val hdrText = "${brandName.ifBlank { "ApexBid" }} · $docLabel #${quote.id.toString().padStart(4, '0')} (${quote.clientName})"
+            val smallHdrPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.WHITE
+                textSize = 11f
+                typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            }
+            canvas.drawText(hdrText, marginX, 27f, smallHdrPaint)
+            return 66f
+        }
+
+        // Page 1 Header Banner
+        val headerPaint = Paint().apply { color = primaryColor }
+        canvas.drawRect(0f, 0f, pageWidth.toFloat(), 96f, headerPaint)
+
+        var textStartX = marginX
+        val logoFile = File(context.filesDir, "company_logo.png")
+        if (logoFile.exists()) {
+            val logoBmp = BitmapFactory.decodeFile(logoFile.absolutePath)
+            if (logoBmp != null) {
+                val destRect = RectF(marginX, 18f, marginX + 60f, 78f)
+                canvas.drawBitmap(logoBmp, null, destRect, null)
+                textStartX = marginX + 72f
+            }
+        }
+
+        canvas.drawText(brandName.ifBlank { "ApexBid" }, textStartX, 42f, titlePaint)
+        val subParts = buildList {
+            add(if (isEs) "Servicios Eléctricos Residenciales y Comerciales" else "Residential & Commercial Electrical Services")
+            if (companyLicense.isNotBlank()) add("Lic: $companyLicense")
+            if (companyPhone.isNotBlank()) add("Tel: $companyPhone")
+        }.joinToString("  ·  ")
+        canvas.drawText(subParts, textStartX, 62f, subtitlePaint)
+
+        val docTitle = if (isInvoice) (if (isEs) "FACTURA" else "INVOICE") else (if (isEs) "COTIZACIÓN" else "ESTIMATE")
+        val docNum = "#${quote.id.toString().padStart(4, '0')}"
+        val rightTitleW = titlePaint.measureText(docTitle)
+        canvas.drawText(docTitle, pageWidth - marginX - rightTitleW, 42f, titlePaint)
+        val rightSub = "$docNum · ${dateFmt.format(Date(quote.createdAt))}"
+        val rightSubW = subtitlePaint.measureText(rightSub)
+        canvas.drawText(rightSub, pageWidth - marginX - rightSubW, 62f, subtitlePaint)
+
+        var y = 116f
+
+        // Client Card
+        val cardPaint = Paint().apply { color = lightBg }
+        val strokePaint = Paint().apply {
             color = borderColor
             style = Paint.Style.STROKE
             strokeWidth = 1f
         }
-        val headerBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = primaryColor
-            style = Paint.Style.FILL
+        val clientRect = RectF(marginX, y, pageWidth - marginX, y + 74f)
+        canvas.drawRoundRect(clientRect, 8f, 8f, cardPaint)
+        canvas.drawRoundRect(clientRect, 8f, 8f, strokePaint)
+
+        canvas.drawText(if (isEs) "CLIENTE / PROYECTO" else "CUSTOMER / PROJECT", marginX + 12f, y + 18f, sectionPaint)
+        canvas.drawText(quote.clientName, marginX + 12f, y + 35f, boldBodyPaint)
+        val contactLine = listOf(quote.clientPhone, quote.clientEmail).filter { it.isNotBlank() }.joinToString("   |   ")
+        if (contactLine.isNotBlank()) {
+            canvas.drawText(contactLine, marginX + 12f, y + 50f, bodyPaint)
         }
-        val accentBarPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = accentColor
-            style = Paint.Style.FILL
+        if (quote.clientAddress.isNotBlank()) {
+            canvas.drawText(quote.clientAddress, marginX + 12f, y + 64f, mutedPaint)
         }
+        y += 92f
 
-        val pageInfo = PdfDocument.PageInfo.Builder(pageWidth, pageHeight, 1).create()
-        val page = doc.startPage(pageInfo)
-        val canvas = page.canvas
-
-        val isInvoice = quote.status == "Facturada"
-        val cleanBrand = brandName.ifBlank { "ApexBid" }
-        val dateStr = SimpleDateFormat("MM/dd/yyyy", Locale.US).format(Date(quote.createdAt))
-        val money = NumberFormat.getCurrencyInstance(Locale.US)
-        val docTitle = if (isInvoice) t(languageCode, "INVOICE", "FACTURA") else t(languageCode, "ESTIMATE", "COTIZACIÓN")
-
-        val headerHeight = 88f
-        canvas.drawRect(0f, 0f, pageWidth.toFloat(), headerHeight, headerBgPaint)
-        canvas.drawRect(0f, headerHeight, pageWidth.toFloat(), headerHeight + 5f, accentBarPaint)
-
-        val logoBitmap = loadBrandLogo(context)
-        var leftX = margin
-        if (logoBitmap != null) {
-            val logoSize = 48f
-            val logoTop = (headerHeight - logoSize) / 2f
-            val dest = RectF(margin, logoTop, margin + logoSize, logoTop + logoSize)
-            canvas.drawBitmap(logoBitmap, null, dest, Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG))
-            leftX = margin + logoSize + 12f
-        }
-
-        canvas.drawText(docTitle, leftX, 52f, heroBannerPaint)
-
-        val rightBrandPaint = Paint(brandTitlePaint).apply { textAlign = Paint.Align.RIGHT }
-        val rightMetaPaint = Paint(brandSubPaint).apply { textAlign = Paint.Align.RIGHT }
-
-        canvas.drawText(cleanBrand, pageWidth - margin, 34f, rightBrandPaint)
-        canvas.drawText(
-            t(languageCode, "Residential & Commercial Electrical Services", "Servicios Eléctricos Residenciales y Comerciales"),
-            pageWidth - margin,
-            50f,
-            rightMetaPaint
-        )
-        val metaParts = mutableListOf<String>()
-        if (companyLicense.isNotBlank()) metaParts.add("Lic: $companyLicense")
-        if (companyPhone.isNotBlank()) metaParts.add("Tel: $companyPhone")
-        if (metaParts.isNotEmpty()) {
-            canvas.drawText(metaParts.joinToString("  ·  "), pageWidth - margin, 66f, rightMetaPaint)
-        }
-
-        var y = headerHeight + 20f
-
-        val formattedAddress = formatSmartAddress(quote.clientAddress)
-        val clientRows = mutableListOf<Pair<String, String>>()
-        clientRows.add(t(languageCode, "Customer", "Cliente") to quote.clientName)
-        if (quote.clientPhone.isNotBlank()) clientRows.add(t(languageCode, "Phone", "Teléfono") to quote.clientPhone)
-        if (quote.clientEmail.isNotBlank()) clientRows.add("Email" to quote.clientEmail)
-        if (formattedAddress.isNotBlank()) clientRows.add(t(languageCode, "Job Address", "Dirección de Obra") to formattedAddress)
-
-        val infoBoxH = 24f + clientRows.size * 15f
-        val leftCardW = contentWidth * 0.65f
-        val rightCardW = contentWidth * 0.32f
-        val rightCardX = pageWidth - margin - rightCardW
-
-        val leftRect = RectF(margin, y, margin + leftCardW, y + infoBoxH)
-        canvas.drawRoundRect(leftRect, 6f, 6f, boxFillPaint)
-        canvas.drawRoundRect(leftRect, 6f, 6f, boxStrokePaint)
-
-        canvas.drawText(t(languageCode, "CUSTOMER INFORMATION", "INFORMACIÓN DEL CLIENTE"), margin + 10f, y + 16f, sectionPaint)
-        var cy = y + 32f
-        clientRows.forEach { (lbl, valStr) ->
-            canvas.drawText("$lbl:", margin + 10f, cy, boldBodyPaint)
-            canvas.drawText(valStr.take(36), margin + 98f, cy, bodyPaint)
-            cy += 15f
-        }
-
-        val rightRect = RectF(rightCardX, y, pageWidth - margin, y + infoBoxH)
-        canvas.drawRoundRect(rightRect, 6f, 6f, boxFillPaint)
-        canvas.drawRoundRect(rightRect, 6f, 6f, boxStrokePaint)
-
-        val rightAlignBold = Paint(sectionPaint).apply { textAlign = Paint.Align.RIGHT }
-        val rightAlignText = Paint(bodyPaint).apply { textAlign = Paint.Align.RIGHT }
-        val rightAlignAccent = Paint(boldBodyPaint).apply {
-            color = accentColor
-            textAlign = Paint.Align.RIGHT
-        }
-
-        canvas.drawText(docTitle, pageWidth - margin - 10f, y + 18f, rightAlignBold)
-        canvas.drawText("#${quote.id.toString().padStart(4, '0')}", pageWidth - margin - 10f, y + 34f, rightAlignAccent)
-        canvas.drawText("${t(languageCode, "Date", "Fecha")}: $dateStr", pageWidth - margin - 10f, y + 50f, rightAlignText)
-        if (infoBoxH >= 75f) {
-            val statusLabel = if (quote.signatureData.isNotBlank()) {
-                t(languageCode, "Signed", "Firmado")
-            } else if (isInvoice) {
-                t(languageCode, "Invoiced", "Facturado")
-            } else {
-                t(languageCode, "Valid: 15 Days", "Validez: 15 Días")
-            }
-            canvas.drawText(
-                statusLabel,
-                pageWidth - margin - 10f,
-                y + 66f,
-                Paint(mutedPaint).apply { textAlign = Paint.Align.RIGHT }
-            )
-        }
-
-        y += infoBoxH + 16f
-
-        val cleanTaxOrPermit = taxOrPermitAmount.coerceAtLeast(0.0)
-        val lineItems = buildBreakdownItems(quote, languageCode, cleanTaxOrPermit)
-        val tableHeaderH = 24f
-        val thRect = RectF(margin, y, pageWidth - margin, y + tableHeaderH)
-        canvas.drawRoundRect(thRect, 4f, 4f, headerBgPaint)
-
-        val colNumX = margin + 8f
-        val colDescX = margin + 28f
-        val colQtyCenterX = pageWidth - margin - 165f
-        val colUnitRightX = pageWidth - margin - 82f
-        val colSubRightX = pageWidth - margin - 10f
-
-        val thPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        // Services Table Header
+        canvas.drawText(if (isEs) "SERVICIOS INCLUIDOS" else "INCLUDED SERVICES", marginX, y, sectionPaint)
+        y += 10f
+        val tblHeaderPaint = Paint().apply { color = primaryColor }
+        canvas.drawRect(marginX, y, pageWidth - marginX, y + 22f, tblHeaderPaint)
+        val tblHdrText = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.WHITE
-            textSize = 8.8f
+            textSize = 9.5f
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
         }
-        val thCenter = Paint(thPaint).apply { textAlign = Paint.Align.CENTER }
-        val thRight = Paint(thPaint).apply { textAlign = Paint.Align.RIGHT }
+        canvas.drawText(if (isEs) "Descripción del Servicio" else "Service Description", marginX + 8f, y + 15f, tblHdrText)
+        val amtHdr = if (isEs) "Importe" else "Amount"
+        canvas.drawText(amtHdr, pageWidth - marginX - 8f - tblHdrText.measureText(amtHdr), y + 15f, tblHdrText)
+        y += 34f
 
-        canvas.drawText("#", colNumX, y + 15.5f, thPaint)
-        canvas.drawText(t(languageCode, "SERVICE / DESCRIPTION", "SERVICIO / DESCRIPCIÓN"), colDescX, y + 15.5f, thPaint)
-        canvas.drawText(t(languageCode, "QTY", "CANT."), colQtyCenterX, y + 15.5f, thCenter)
-        canvas.drawText(t(languageCode, "UNIT PRICE", "PRECIO UNIT."), colUnitRightX, y + 15.5f, thRight)
-        canvas.drawText(t(languageCode, "SUBTOTAL", "SUBTOTAL"), colSubRightX, y + 15.5f, thRight)
-        y += tableHeaderH
+        val lineItemsMap = extractLineItemsMapFromObservations(quote.observations)
+        val serviceParts = quote.serviceName.split(" / ").filter { it.isNotBlank() }
+        val extraMat = extractExtraMaterialsFromObservations(quote.observations)
+        val sumFromMap = lineItemsMap.values.sumOf { it.getOrNull(4) ?: 0.0 }
 
-        val tdCenter = Paint(bodyPaint).apply { textAlign = Paint.Align.CENTER }
-        val tdRight = Paint(bodyPaint).apply { textAlign = Paint.Align.RIGHT }
-        val tdRightBold = Paint(boldBodyPaint).apply { textAlign = Paint.Align.RIGHT }
-        val maxDescWidth = (colQtyCenterX - colDescX - 24f).coerceAtLeast(160f)
-
-        lineItems.forEachIndexed { idx, item ->
-            val titleLines = wrapText(item.title, boldBodyPaint, maxDescWidth).take(2)
-            val subLines = if (item.subtitle.isNotBlank()) wrapText(item.subtitle, mutedPaint, maxDescWidth).take(2) else emptyList()
-            val rowH = (14f + titleLines.size * 12.5f + subLines.size * 11f).coerceAtLeast(30f)
-
-            val rowRect = RectF(margin, y, pageWidth - margin, y + rowH)
-            if (idx % 2 == 1) {
-                canvas.drawRect(rowRect, zebraFillPaint)
+        serviceParts.forEachIndexed { idx, rawPart ->
+            val cleanName = rawPart.split("|").let { arr ->
+                if (arr.size >= 2) (if (isEs) arr[1].trim() else arr[0].trim()) else rawPart.trim()
             }
-            canvas.drawRect(rowRect, boxStrokePaint)
+            val linePrice = lineItemsMap.values.elementAtOrNull(idx)?.getOrNull(4)
+                ?: if (sumFromMap == 0.0 && serviceParts.size == 1) (quote.total - extraMat - taxOrPermitAmount).coerceAtLeast(0.0) else null
 
-            val midY = y + (rowH / 2f) + 3.5f
-            canvas.drawText(item.index.toString(), colNumX, midY, boldBodyPaint)
-
-            var textY = y + 13.5f
-            titleLines.forEach { line ->
-                canvas.drawText(line, colDescX, textY, boldBodyPaint)
-                textY += 12.5f
+            val wrapped = wrapText("• $cleanName", bodyPaint, contentWidth - 95f)
+            val neededH = wrapped.size * 14f + 6f
+            if (y + neededH > bottomLimit) {
+                y = startNewPage()
             }
-            subLines.forEach { sLine ->
-                canvas.drawText(sLine, colDescX, textY, mutedPaint)
-                textY += 11f
+            wrapped.forEachIndexed { lineIdx, line ->
+                canvas.drawText(line, marginX + 6f, y, bodyPaint)
+                if (lineIdx == 0 && linePrice != null && linePrice > 0.0) {
+                    val pStr = money.format(linePrice)
+                    canvas.drawText(pStr, pageWidth - marginX - 8f - boldBodyPaint.measureText(pStr), y, boldBodyPaint)
+                }
+                y += 14f
             }
-
-            canvas.drawText(formatQty(item.qty), colQtyCenterX, midY, tdCenter)
-            canvas.drawText(money.format(item.unitPrice), colUnitRightX, midY, tdRight)
-            canvas.drawText(money.format(item.subtotal), colSubRightX, midY, tdRightBold)
-
-            y += rowH
-        }
-
-        y += 14f
-
-        val activeDescription = if (languageCode == "es") {
-            quote.descriptionEs.ifBlank { quote.descriptionEn }
-        } else {
-            quote.descriptionEn.ifBlank { quote.descriptionEs }
-        }
-        val cleanScope = activeDescription
-            .replace("Descripción General del Trabajo Eléctrico:", "")
-            .replace("General Scope of Electrical Work:", "")
-            .trim()
-
-        if (cleanScope.isNotBlank() && y < 530f) {
-            canvas.drawText(t(languageCode, "SCOPE OF WORK & WARRANTY", "ALCANCE DEL TRABAJO Y GARANTÍA"), margin, y, sectionPaint)
-            y += 13f
-            val scopeLines = wrapText(cleanScope, bodyPaint, contentWidth).take(8)
-            scopeLines.forEach { line ->
-                canvas.drawText(line, margin, y, bodyPaint)
-                y += 12.5f
-            }
+            canvas.drawLine(marginX, y - 2f, pageWidth - marginX, y - 2f, strokePaint)
             y += 6f
         }
 
-        val photoPaths = quote.photoUris.split("|").filter { it.isNotBlank() && File(it).exists() }.take(3)
-        if (photoPaths.isNotEmpty() && y < 525f) {
-            canvas.drawText(t(languageCode, "JOB SITE PHOTOS", "EVIDENCIA FOTOGRÁFICA"), margin, y, sectionPaint)
+        // Totals Block
+        val totalsHeight = 46f + (if (extraMat > 0.0) 16f else 0f) + (if (taxOrPermitAmount > 0.0) 16f else 0f)
+        if (y + totalsHeight > bottomLimit) {
+            y = startNewPage()
+        }
+        y += 4f
+        if (extraMat > 0.0) {
+            val lbl = if (isEs) "Materiales adicionales:" else "Extra materials:"
+            val valStr = money.format(extraMat)
+            canvas.drawText(lbl, pageWidth - marginX - 180f, y, bodyPaint)
+            canvas.drawText(valStr, pageWidth - marginX - 8f - boldBodyPaint.measureText(valStr), y, boldBodyPaint)
+            y += 16f
+        }
+        if (taxOrPermitAmount > 0.0) {
+            val lbl = if (isEs) "Impuestos / Permisos:" else "Tax / Permits:"
+            val valStr = money.format(taxOrPermitAmount)
+            canvas.drawText(lbl, pageWidth - marginX - 180f, y, bodyPaint)
+            canvas.drawText(valStr, pageWidth - marginX - 8f - boldBodyPaint.measureText(valStr), y, boldBodyPaint)
+            y += 16f
+        }
+
+        val totalBox = RectF(pageWidth - marginX - 210f, y, pageWidth - marginX, y + 32f)
+        canvas.drawRoundRect(totalBox, 6f, 6f, cardPaint)
+        canvas.drawRoundRect(totalBox, 6f, 6f, strokePaint)
+        canvas.drawText("TOTAL", totalBox.left + 12f, totalBox.top + 21f, boldBodyPaint)
+        val totalStr = money.format(quote.total)
+        canvas.drawText(totalStr, totalBox.right - 12f - totalPaint.measureText(totalStr), totalBox.top + 22f, totalPaint)
+        y += 48f
+
+        // Scope of Work (Multi-page aware)
+        val scopeText = if (isEs) quote.descriptionEs.ifBlank { quote.descriptionEn } else quote.descriptionEn.ifBlank { quote.descriptionEs }
+        if (scopeText.isNotBlank()) {
+            if (y + 34f > bottomLimit) y = startNewPage()
+            canvas.drawText(if (isEs) "ALCANCE DEL TRABAJO" else "SCOPE OF WORK", marginX, y, sectionPaint)
+            y += 15f
+            scopeText.lines().forEach { paragraph ->
+                val pLines = if (paragraph.isBlank()) listOf("") else wrapText(paragraph, bodyPaint, contentWidth)
+                pLines.forEach { ln ->
+                    if (y + 14f > bottomLimit) {
+                        y = startNewPage()
+                    }
+                    canvas.drawText(ln, marginX, y, bodyPaint)
+                    y += 13.5f
+                }
+            }
             y += 8f
-            val thumbW = 84f
-            val thumbH = 60f
-            photoPaths.forEachIndexed { idx, path ->
+        }
+
+        // Notes / Observations (Multi-page aware)
+        val cleanNotes = stripFinancialTags(quote.observations)
+        if (cleanNotes.isNotBlank()) {
+            if (y + 32f > bottomLimit) y = startNewPage()
+            canvas.drawText(if (isEs) "NOTAS Y CONDICIONES" else "NOTES & TERMS", marginX, y, sectionPaint)
+            y += 14f
+            wrapText(cleanNotes, mutedPaint, contentWidth).forEach { ln ->
+                if (y + 13f > bottomLimit) {
+                    y = startNewPage()
+                }
+                canvas.drawText(ln, marginX, y, mutedPaint)
+                y += 12.5f
+            }
+            y += 10f
+        }
+
+        // Attached Job Photos (Multi-page aware)
+        val photoPaths = quote.photoUris.split("|").filter { it.isNotBlank() && File(it).exists() }
+        if (photoPaths.isNotEmpty()) {
+            if (y + 115f > bottomLimit) y = startNewPage()
+            canvas.drawText(if (isEs) "EVIDENCIA FOTOGRÁFICA" else "JOB SITE PHOTOS", marginX, y, sectionPaint)
+            y += 10f
+            var xPhoto = marginX
+            photoPaths.forEach { path ->
+                if (xPhoto + 155f > pageWidth - marginX) {
+                    xPhoto = marginX
+                    y += 112f
+                }
+                if (y + 105f > bottomLimit) {
+                    y = startNewPage()
+                    xPhoto = marginX
+                }
                 val bmp = BitmapFactory.decodeFile(path)
                 if (bmp != null) {
-                    val left = margin + idx * (thumbW + 10f)
-                    val dest = RectF(left, y, left + thumbW, y + thumbH)
-                    canvas.drawBitmap(bmp, null, dest, Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG))
-                    canvas.drawRect(dest, boxStrokePaint)
+                    val rect = RectF(xPhoto, y, xPhoto + 150f, y + 100f)
+                    canvas.drawBitmap(bmp, null, rect, null)
+                    canvas.drawRect(rect, strokePaint)
+                    xPhoto += 162f
                 }
             }
-            y += thumbH + 12f
+            y += 116f
         }
 
-        val summaryY = maxOf(y + 4f, 575f).coerceAtMost(615f)
-        val leftNotesW = contentWidth * 0.53f
-        val totalsBoxX = margin + leftNotesW + 14f
-
-        var ny = summaryY + 12f
-        canvas.drawText(t(languageCode, "NOTES & TERMS", "NOTAS Y CONDICIONES"), margin, ny, sectionPaint)
-        ny += 14f
-
-        val cleanObservations = quote.observations
-            .replace(Regex("""\s*·?\s*\[Extra Materials:\s*\$[0-9,.]+\]"""), "")
-            .replace(Regex("""\s*·?\s*\[Tax/Permits:\s*\$[0-9,.]+\]"""), "")
-            .replace(Regex("""\s*·?\s*\[LineItems:\s*[^\]]+\]"""), "")
-            .trim()
-
-        val termsList = mutableListOf<String>()
-        if (cleanObservations.isNotBlank()) {
-            termsList.add("${t(languageCode, "Note", "Nota")}: $cleanObservations")
-        }
-        termsList.add(t(languageCode, "• Estimate valid for 15 calendar days.", "• Validez de la cotización: 15 días calendario."))
-        termsList.add(t(languageCode, "• Payment: 50% deposit / 50% upon completion.", "• Forma de pago: 50% anticipo / 50% al finalizar."))
-        termsList.add(t(languageCode, "• 1-Year workmanship warranty per NEC code.", "• 1 año de garantía en mano de obra según normas NEC."))
-
-        termsList.forEach { term ->
-            wrapText(term, mutedPaint, leftNotesW).take(2).forEach { tLine ->
-                canvas.drawText(tLine, margin, ny, mutedPaint)
-                ny += 11.5f
+        // Customer Signature Block (Multi-page aware)
+        if (quote.signatureData.isNotBlank()) {
+            if (y + 85f > bottomLimit) y = startNewPage()
+            canvas.drawText(if (isEs) "FIRMA DE ACEPTACIÓN DEL CLIENTE" else "CUSTOMER ACCEPTANCE SIGNATURE", marginX, y, sectionPaint)
+            y += 8f
+            val sigBox = RectF(marginX, y, marginX + 220f, y + 62f)
+            canvas.drawRoundRect(sigBox, 6f, 6f, strokePaint)
+            val sigPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.parseColor("#143C4E")
+                style = Paint.Style.STROKE
+                strokeWidth = 2.2f
+                strokeCap = Paint.Cap.ROUND
+                strokeJoin = Paint.Join.ROUND
+            }
+            quote.signatureData.split(";").forEach { strokeStr ->
+                val pts = strokeStr.split("|").mapNotNull { pair ->
+                    val xy = pair.split(",")
+                    if (xy.size == 2) {
+                        val nx = xy[0].toFloatOrNull()
+                        val ny = xy[1].toFloatOrNull()
+                        if (nx != null && ny != null) {
+                            (sigBox.left + nx * sigBox.width()) to (sigBox.top + ny * sigBox.height())
+                        } else null
+                    } else null
+                }
+                if (pts.size >= 2) {
+                    val path = Path().apply {
+                        moveTo(pts[0].first, pts[0].second)
+                        for (i in 1 until pts.size) lineTo(pts[i].first, pts[i].second)
+                    }
+                    canvas.drawPath(path, sigPaint)
+                }
             }
         }
 
-        val baseSubtotal = (quote.total - cleanTaxOrPermit).coerceAtLeast(0.0)
-        val grandTotal = baseSubtotal + cleanTaxOrPermit
-        val hasTaxOrPermit = cleanTaxOrPermit > 0.0
-
-        val totalsCardH = if (hasTaxOrPermit) 78f else 62f
-        val totalsRect = RectF(totalsBoxX, summaryY, pageWidth - margin, summaryY + totalsCardH)
-        canvas.drawRoundRect(totalsRect, 6f, 6f, boxFillPaint)
-        canvas.drawRoundRect(totalsRect, 6f, 6f, boxStrokePaint)
-
-        val tLabelPaint = Paint(boldBodyPaint).apply { textSize = 9.5f }
-        val tValRight = Paint(boldBodyPaint).apply { textSize = 9.5f; textAlign = Paint.Align.RIGHT }
-
-        canvas.drawText(t(languageCode, "SUBTOTAL:", "SUBTOTAL:"), totalsBoxX + 10f, summaryY + 20f, tLabelPaint)
-        canvas.drawText(money.format(baseSubtotal), pageWidth - margin - 10f, summaryY + 20f, tValRight)
-
-        val bannerTopY = if (hasTaxOrPermit) {
-            canvas.drawText(t(languageCode, "TAX / PERMITS:", "IMPUESTOS / PERMISOS:"), totalsBoxX + 10f, summaryY + 37f, mutedPaint)
-            canvas.drawText(money.format(cleanTaxOrPermit), pageWidth - margin - 10f, summaryY + 37f, Paint(mutedPaint).apply { textAlign = Paint.Align.RIGHT })
-            summaryY + 46f
-        } else {
-            summaryY + 30f
-        }
-
-        val totalBannerRect = RectF(totalsBoxX, bannerTopY, pageWidth - margin, summaryY + totalsCardH)
-        canvas.drawRoundRect(totalBannerRect, 6f, 6f, accentBarPaint)
-
-        val totalWhiteLabel = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.WHITE
-            textSize = 10.5f
-            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-        }
-        val totalWhiteVal = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.WHITE
-            textSize = 14f
-            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-            textAlign = Paint.Align.RIGHT
-        }
-        canvas.drawText(
-            if (isInvoice) t(languageCode, "TOTAL DUE:", "TOTAL FACTURA:") else t(languageCode, "TOTAL:", "TOTAL:"),
-            totalsBoxX + 10f,
-            bannerTopY + 21f,
-            totalWhiteLabel
-        )
-        canvas.drawText(money.format(grandTotal), pageWidth - margin - 10f, bannerTopY + 22f, totalWhiteVal)
-
-        val sigLineY = 742f
-        val linePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = textMuted
-            strokeWidth = 1f
-        }
-        canvas.drawText(
-            t(languageCode, "Accepted by Customer:", "Aceptado por el Cliente:"),
-            margin,
-            sigLineY,
-            boldBodyPaint
-        )
-        val sigStartX = margin + 118f
-        val sigEndX = margin + 320f
-        canvas.drawLine(sigStartX, sigLineY, sigEndX, sigLineY, linePaint)
-
-        if (quote.signatureData.isNotBlank()) {
-            val sigBounds = RectF(sigStartX + 6f, sigLineY - 34f, sigEndX - 6f, sigLineY - 2f)
-            drawSignatureVector(canvas, quote.signatureData, sigBounds)
-        }
-
-        val dateLabelX = sigEndX + 22f
-        canvas.drawText(t(languageCode, "Date:", "Fecha:"), dateLabelX, sigLineY, boldBodyPaint)
-        canvas.drawLine(dateLabelX + 36f, sigLineY, pageWidth - margin, sigLineY, linePaint)
-        if (quote.signedAt > 0L) {
-            val signedDateStr = SimpleDateFormat("MM/dd/yyyy", Locale.US).format(Date(quote.signedAt))
-            canvas.drawText(signedDateStr, dateLabelX + 42f, sigLineY - 3f, bodyPaint)
-        }
-
-        val footerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = textMuted
-            textSize = 8.5f
-            textAlign = Paint.Align.CENTER
-        }
-        canvas.drawText(
-            t(
-                languageCode,
-                "All electrical work complies with NEC standards · Thank you for choosing $cleanBrand",
-                "Todos los trabajos cumplen con las normas NEC · Gracias por confiar en $cleanBrand"
-            ),
-            pageWidth / 2f,
-            pageHeight - 18f,
-            footerPaint
-        )
-
+        drawFooterOnPage(canvas, pageNumber)
         doc.finishPage(page)
 
-        val prefix = if (isInvoice) {
-            t(languageCode, "Invoice", "Factura")
-        } else {
-            t(languageCode, "Estimate", "Cotizacion")
-        }
-        val safeClient = quote.clientName.replace(Regex("[^A-Za-z0-9_-]"), "_").take(22)
-        val fileName = "${prefix}_${safeClient}_${System.currentTimeMillis() % 100000}.pdf"
-
-        val savedUri = savePdfDocument(context, doc, fileName)
+        val safeClient = quote.clientName.replace(Regex("[^A-Za-z0-9_-]"), "_").take(24).ifBlank { "Client" }
+        val prefix = if (isInvoice) "Invoice" else "Estimate"
+        val fileName = "${prefix}_${safeClient}_${quote.id}.pdf"
+        val outFile = File(context.cacheDir, fileName)
+        FileOutputStream(outFile).use { doc.writeTo(it) }
         doc.close()
-        return GeneratedPdf(fileName = fileName, uri = savedUri)
-    }
 
-    private fun buildBreakdownItems(quote: QuoteEntity, lang: String, taxOrPermit: Double = 0.0): List<PdfLineItem> {
-        val rawParts = quote.serviceName.split(" / ").map { it.trim() }.filter { it.isNotEmpty() }
-        val extraMat = Regex("""\[Extra Materials:\s*\$([0-9,.]+)\]""")
-            .find(quote.observations)
-            ?.groupValues?.get(1)
-            ?.replace(",", "")
-            ?.toDoubleOrNull() ?: 0.0
-
-        val savedLineMap = mutableMapOf<Int, Double>()
-        Regex("""\[LineItems:\s*([^\]]+)\]""").find(quote.observations)?.groupValues?.get(1)?.split("|")?.forEach { entry ->
-            val kv = entry.trim().split("=")
-            if (kv.size == 2) {
-                val id = kv[0].toIntOrNull()
-                val nums = kv[1].split(":").mapNotNull { it.toDoubleOrNull() }
-                if (id != null && nums.size >= 5) {
-                    savedLineMap[id] = nums[4]
-                }
-            }
-        }
-
-        val effectiveTotal = (quote.total - taxOrPermit.coerceAtLeast(0.0)).coerceAtLeast(0.0)
-        val extraMatClean = if (extraMat > 0.0 && extraMat <= effectiveTotal + 0.01) {
-            minOf(extraMat, effectiveTotal)
-        } else 0.0
-        val remainingForWork = (effectiveTotal - extraMatClean).coerceAtLeast(0.0)
-
-        if (rawParts.isEmpty()) {
-            val items = mutableListOf<PdfLineItem>()
-            if (remainingForWork > 0.0 || extraMatClean == 0.0) {
-                val q = quote.quantity.coerceAtLeast(0.25)
-                items.add(
-                    PdfLineItem(
-                        index = items.size + 1,
-                        title = t(lang, "Electrical Installation & Service", "Servicio e Instalación Eléctrica"),
-                        subtitle = t(lang, "NEC code-compliant work & materials", "Trabajo y materiales conforme al código NEC"),
-                        qty = q,
-                        unitPrice = remainingForWork / q,
-                        subtotal = remainingForWork
-                    )
-                )
-            }
-            if (extraMatClean > 0.0) {
-                items.add(
-                    PdfLineItem(
-                        index = items.size + 1,
-                        title = t(lang, "Additional / Extra Materials", "Materiales Adicionales / Extra"),
-                        subtitle = t(lang, "Equipment, hardware or job-specific supplies", "Equipo, herrajes o suministros específicos del trabajo"),
-                        qty = 1.0,
-                        unitPrice = extraMatClean,
-                        subtotal = extraMatClean
-                    )
-                )
-            }
-            return items
-        }
-
-        data class ParsedService(
-            val title: String,
-            val subtitle: String,
-            val qty: Double,
-            val lineSubtotal: Double,
-            val fromExactAppCalc: Boolean
-        )
-
-        val parsedServices = rawParts.map { part ->
-            val qtyMatch = Regex("""^\(x([0-9]+(?:\.[0-9]+)?)\)\s*(.+)$""").find(part)
-            val itemQty = qtyMatch?.groupValues?.get(1)?.toDoubleOrNull()?.coerceAtLeast(0.25) ?: 1.0
-            val rawNames = (qtyMatch?.groupValues?.get(2) ?: part).split("|").map { it.trim() }
-            val displayTitle = if (rawNames.size >= 2) {
-                if (lang == "es") rawNames[1] else rawNames[0]
-            } else {
-                rawNames.firstOrNull().orEmpty()
-            }
-
-            val catalogMatch = ServiceCatalog.all.find { svc ->
-                rawNames.any { n ->
-                    svc.nameEn.equals(n, ignoreCase = true) || svc.nameEs.equals(n, ignoreCase = true)
-                }
-            }
-
-            val exactAppLine = if (catalogMatch != null) savedLineMap[catalogMatch.id] else null
-            val subAmount = when {
-                exactAppLine != null -> Math.round(exactAppLine * 100.0) / 100.0
-                catalogMatch != null -> {
-                    val fallbackCost = (catalogMatch.hours * 90.5 + catalogMatch.materials) * itemQty
-                    Math.round(fallbackCost * 100.0) / 100.0
-                }
-                else -> Math.round((85.0 * itemQty) * 100.0) / 100.0
-            }
-
-            val subDesc = if (catalogMatch != null) {
-                t(lang, "NEC code-compliant service & UL materials", "Servicio y materiales UL conforme al código NEC")
-            } else ""
-
-            ParsedService(
-                title = displayTitle,
-                subtitle = subDesc,
-                qty = itemQty,
-                lineSubtotal = subAmount,
-                fromExactAppCalc = exactAppLine != null
-            )
-        }
-
-        val result = mutableListOf<PdfLineItem>()
-        val sumOfLines = Math.round(parsedServices.sumOf { it.lineSubtotal } * 100.0) / 100.0
-        val hasExactLines = parsedServices.any { it.fromExactAppCalc }
-
-        if (hasExactLines) {
-            // Preserve the EXACT unit prices and line totals shown in the QuoteScreen!
-            parsedServices.forEach { p ->
-                val unitPrice = if (p.qty > 0.0) p.lineSubtotal / p.qty else p.lineSubtotal
-                result.add(
-                    PdfLineItem(
-                        index = result.size + 1,
-                        title = p.title,
-                        subtitle = p.subtitle,
-                        qty = p.qty,
-                        unitPrice = unitPrice,
-                        subtotal = p.lineSubtotal
-                    )
-                )
-            }
-            val diff = Math.round((remainingForWork - sumOfLines) * 100.0) / 100.0
-            if (diff > 0.02) {
-                result.add(
-                    PdfLineItem(
-                        index = result.size + 1,
-                        title = t(lang, "Minimum Service / Project Adjustment", "Ajuste de Servicio Mínimo / Proyecto"),
-                        subtitle = t(lang, "Minimum dispatch & coordination balance", "Balance por visita mínima y coordinación"),
-                        qty = 1.0,
-                        unitPrice = diff,
-                        subtotal = diff
-                    )
-                )
-            } else if (diff < -0.02) {
-                result.add(
-                    PdfLineItem(
-                        index = result.size + 1,
-                        title = t(lang, "Direct Estimate Discount", "Descuento Directo Aplicado"),
-                        subtitle = t(lang, "Final price adjustment", "Ajuste sobre precio final"),
-                        qty = 1.0,
-                        unitPrice = diff,
-                        subtotal = diff
-                    )
-                )
-            }
-        } else {
-            // Legacy quotes saved before per-line serialization: distribute remainingForWork proportionally
-            val totalWeight = sumOfLines.coerceAtLeast(1.0)
-            var acc = 0.0
-            parsedServices.forEachIndexed { idx, p ->
-                val share = if (idx == parsedServices.lastIndex) {
-                    Math.round((remainingForWork - acc) * 100.0) / 100.0
-                } else {
-                    val s = Math.round((remainingForWork * (p.lineSubtotal / totalWeight)) * 100.0) / 100.0
-                    acc += s
-                    s
-                }
-                val unitPrice = if (p.qty > 0.0) share / p.qty else share
-                result.add(
-                    PdfLineItem(
-                        index = result.size + 1,
-                        title = p.title,
-                        subtitle = p.subtitle,
-                        qty = p.qty,
-                        unitPrice = unitPrice,
-                        subtotal = share
-                    )
-                )
-            }
-        }
-
-        if (extraMatClean > 0.0) {
-            result.add(
-                PdfLineItem(
-                    index = result.size + 1,
-                    title = t(lang, "Additional / Extra Materials", "Materiales Adicionales / Extra"),
-                    subtitle = t(lang, "Equipment, hardware or job-specific supplies", "Equipo, herrajes o suministros específicos del trabajo"),
-                    qty = 1.0,
-                    unitPrice = extraMatClean,
-                    subtotal = extraMatClean
-                )
-            )
-        }
-
-        return result
-    }
-
-    private fun formatSmartAddress(raw: String): String {
-        val clean = raw.trim()
-        if (clean.isEmpty()) return ""
-        val directions = setOf("nw", "ne", "sw", "se", "n", "s", "e", "w", "fl", "us", "apt", "ste")
-        return clean.split(Regex("\\s+")).joinToString(" ") { word ->
-            val lower = word.lowercase()
-            when {
-                lower in directions -> word.uppercase()
-                word.any { it.isDigit() } -> word.uppercase()
-                else -> lower.replaceFirstChar { it.uppercase() }
-            }
-        }
-    }
-
-    private fun loadBrandLogo(context: Context): Bitmap? {
-        return try {
-            val customFile = File(context.filesDir, "company_logo.png")
-            if (customFile.exists()) {
-                BitmapFactory.decodeFile(customFile.absolutePath)
-            } else {
-                BitmapFactory.decodeResource(context.resources, R.drawable.apexbid_icon)
-            }
-        } catch (_: Exception) {
-            null
-        }
-    }
-
-    private fun drawSignatureVector(canvas: Canvas, serialized: String, bounds: RectF) {
-        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#12394B")
-            style = Paint.Style.STROKE
-            strokeWidth = 2.0f
-            strokeCap = Paint.Cap.ROUND
-            strokeJoin = Paint.Join.ROUND
-        }
-        val pad = 4f
-        val drawW = (bounds.width() - pad * 2).coerceAtLeast(1f)
-        val drawH = (bounds.height() - pad * 2).coerceAtLeast(1f)
-
-        serialized.split(";").forEach { strokeStr ->
-            val pts = strokeStr.split("|").mapNotNull { pairStr ->
-                val xy = pairStr.split(",")
-                if (xy.size == 2) {
-                    val nx = xy[0].toFloatOrNull()
-                    val ny = xy[1].toFloatOrNull()
-                    if (nx != null && ny != null) {
-                        (bounds.left + pad + nx * drawW) to (bounds.top + pad + ny * drawH)
-                    } else null
-                } else null
-            }
-            if (pts.size >= 2) {
-                val path = Path().apply {
-                    moveTo(pts[0].first, pts[0].second)
-                    for (i in 1 until pts.size) lineTo(pts[i].first, pts[i].second)
-                }
-                canvas.drawPath(path, paint)
-            }
-        }
+        saveCopyToDownloads(context, outFile, fileName)
+        val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", outFile)
+        return GeneratedPdf(fileName, uri)
     }
 
     private fun wrapText(text: String, paint: Paint, maxWidth: Float): List<String> {
-        val result = mutableListOf<String>()
-        text.lines().forEach { paragraph ->
-            val trimmed = paragraph.trim()
-            if (trimmed.isEmpty()) return@forEach
-            val words = trimmed.split(Regex("\\s+"))
-            var currentLine = StringBuilder()
-            for (word in words) {
-                val candidate = if (currentLine.isEmpty()) word else "$currentLine $word"
-                if (paint.measureText(candidate) <= maxWidth) {
-                    currentLine = StringBuilder(candidate)
-                } else {
-                    if (currentLine.isNotEmpty()) result.add(currentLine.toString())
-                    currentLine = StringBuilder(word)
-                }
+        if (text.isBlank()) return emptyList()
+        val words = text.split(" ")
+        val lines = mutableListOf<String>()
+        var current = StringBuilder()
+        for (word in words) {
+            val candidate = if (current.isEmpty()) word else "$current $word"
+            if (paint.measureText(candidate) <= maxWidth) {
+                current = StringBuilder(candidate)
+            } else {
+                if (current.isNotEmpty()) lines.add(current.toString())
+                current = StringBuilder(word)
             }
-            if (currentLine.isNotEmpty()) result.add(currentLine.toString())
         }
-        return result
+        if (current.isNotEmpty()) lines.add(current.toString())
+        return lines
     }
 
-    private fun savePdfDocument(context: Context, doc: PdfDocument, fileName: String): Uri? {
-        return try {
+    private fun saveCopyToDownloads(context: Context, sourceFile: File, fileName: String) {
+        try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 val values = ContentValues().apply {
                     put(MediaStore.Downloads.DISPLAY_NAME, fileName)
                     put(MediaStore.Downloads.MIME_TYPE, "application/pdf")
-                    put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/ApexBid")
+                    put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS)
                 }
                 val resolver = context.contentResolver
-                val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
-                if (uri != null) {
-                    resolver.openOutputStream(uri)?.use { out -> doc.writeTo(out) }
+                val itemUri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                if (itemUri != null) {
+                    resolver.openOutputStream(itemUri)?.use { out ->
+                        sourceFile.inputStream().use { it.copyTo(out) }
+                    }
                 }
-                uri
-            } else {
-                val dir = File(context.getExternalFilesDir(Environment.DIRECTORY_DOCUMENTS), "ApexBid").apply { mkdirs() }
-                val file = File(dir, fileName)
-                FileOutputStream(file).use { out -> doc.writeTo(out) }
-                FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
             }
-        } catch (_: Exception) {
-            val cacheFile = File(context.cacheDir, fileName)
-            FileOutputStream(cacheFile).use { out -> doc.writeTo(out) }
-            FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", cacheFile)
-        }
+        } catch (_: Exception) { }
     }
 }
