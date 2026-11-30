@@ -140,13 +140,20 @@ object QuotePdf {
 
         var textStartX = marginX
         val logoFile = File(context.filesDir, "company_logo.png")
-        if (logoFile.exists()) {
-            val logoBmp = BitmapFactory.decodeFile(logoFile.absolutePath)
-            if (logoBmp != null) {
-                val destRect = RectF(marginX, 18f, marginX + 60f, 78f)
-                canvas.drawBitmap(logoBmp, null, destRect, null)
-                textStartX = marginX + 72f
-            }
+        val logoBmp: Bitmap? = try {
+            if (logoFile.exists()) BitmapFactory.decodeFile(logoFile.absolutePath)
+            else BitmapFactory.decodeResource(context.resources, com.hssdade.light.R.drawable.apexbid_icon)
+        } catch (_: Exception) {
+            null
+        }
+        if (logoBmp != null) {
+            val destRect = RectF(marginX, 18f, marginX + 60f, 78f)
+            val clipPath = Path().apply { addRoundRect(RectF(destRect), 10f, 10f, Path.Direction.CW) }
+            canvas.save()
+            canvas.clipPath(clipPath)
+            canvas.drawBitmap(logoBmp, null, destRect, null)
+            canvas.restore()
+            textStartX = marginX + 72f
         }
 
         canvas.drawText(brandName.ifBlank { "ApexBid" }, textStartX, 42f, titlePaint)
