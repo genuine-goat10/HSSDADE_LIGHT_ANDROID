@@ -215,7 +215,9 @@ object QuotePdf {
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
         }
         canvas.drawText(if (isEs) "Descripción del Servicio" else "Service Description", marginX + 8f, y + 15f, tblHdrText)
+        val unitHdr = if (isEs) "C/U" else "Unit"
         val amtHdr = if (isEs) "Importe" else "Amount"
+        canvas.drawText(unitHdr, pageWidth - marginX - 115f - tblHdrText.measureText(unitHdr), y + 15f, tblHdrText)
         canvas.drawText(amtHdr, pageWidth - marginX - 8f - tblHdrText.measureText(amtHdr), y + 15f, tblHdrText)
         y += 32f
 
@@ -227,12 +229,19 @@ object QuotePdf {
         val mappedSum = mappedValues.sumOf { it.getOrNull(4) ?: 0.0 }
 
         serviceParts.forEachIndexed { idx, rawPart ->
-            val cleanName = rawPart.split("|").let { arr ->
-                if (arr.size >= 2) (if (isEs) arr[1].trim() else arr[0].trim()) else rawPart.trim()
-            }.removePrefix("• ").trim()
+            val rawTrimmed = rawPart.trim()
+            val qtyMatch = Regex("""^\(x(\d+)\)\s*(.+)$""").find(rawTrimmed)
+            val itemCount = (qtyMatch?.groupValues?.get(1)?.toIntOrNull() ?: 1).coerceAtLeast(1)
+            val namePart = qtyMatch?.groupValues?.get(2) ?: rawTrimmed
 
-            val mappedAmount = mappedValues.getOrNull(idx)?.getOrNull(4)
-            val fallbackAmount = when {
+            val cleanName = namePart.split("|").let { arr ->
+                if (arr.size >= 2) (if (isEs) arr[1].trim() else arr[0].trim()) else namePart.trim()
+            }.removePrefix("• ").trim()
+            val displayItemName = if (itemCount > 1 && !cleanName.startsWith("(x")) "(x$itemCount) $cleanName" else cleanName
+
+            val mappedEntry = mappedValues.getOrNull(idx)
+            val mappedAmount = mappedEntry?.getOrNull(4)
+            val lineTotalAmount = when {
                 mappedAmount != null && mappedAmount > 0.0 -> mappedAmount
                 serviceParts.size == 1 -> netServiceBudget
                 mappedSum > 0.0 && mappedSum < netServiceBudget -> {
@@ -241,16 +250,19 @@ object QuotePdf {
                 }
                 else -> 0.0
             }
+            val unitPriceAmount = if (lineTotalAmount > 0.0) lineTotalAmount / itemCount else 0.0
 
-            val wrapped = wrapText("• $cleanName", bodyPaint, contentWidth - 95f)
+            val wrapped = wrapText("• $displayItemName", bodyPaint, contentWidth - 155f)
             val neededH = wrapped.size * 14f + 6f
             if (y + neededH > bottomLimit) {
                 y = startNewPage()
             }
             wrapped.forEachIndexed { lineIdx, line ->
                 canvas.drawText(line, marginX + 6f, y, bodyPaint)
-                if (lineIdx == 0 && fallbackAmount > 0.0) {
-                    val pStr = money.format(fallbackAmount)
+                if (lineIdx == 0 && lineTotalAmount > 0.0) {
+                    val uStr = money.format(unitPriceAmount)
+                    val pStr = money.format(lineTotalAmount)
+                    canvas.drawText(uStr, pageWidth - marginX - 105f - mutedPaint.measureText(uStr), y, mutedPaint)
                     canvas.drawText(pStr, pageWidth - marginX - 8f - boldBodyPaint.measureText(pStr), y, boldBodyPaint)
                 }
                 y += 14f
