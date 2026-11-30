@@ -45,7 +45,7 @@ object QuotePdf {
         val pageHeight = 792
         val marginX = 40f
         val contentWidth = pageWidth - marginX * 2
-        val bottomLimit = pageHeight - 64f
+        val bottomLimit = pageHeight - 66f
 
         val isEs = languageCode == "es"
         val isInvoice = quote.status == "Facturada"
@@ -53,7 +53,6 @@ object QuotePdf {
         val dateFmt = SimpleDateFormat("MM/dd/yyyy", Locale.US)
 
         val primaryColor = Color.parseColor("#145A72")
-        val secondaryColor = Color.parseColor("#2D8A78")
         val darkText = Color.parseColor("#1B262C")
         val mutedText = Color.parseColor("#5C6B73")
         val lightBg = Color.parseColor("#F4F8FA")
@@ -61,34 +60,39 @@ object QuotePdf {
 
         val titlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.WHITE
-            textSize = 20f
+            textSize = 17f
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        }
+        val docTitlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            textSize = 16.5f
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
         }
         val subtitlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.parseColor("#DCEBF0")
-            textSize = 10.5f
+            textSize = 9.5f
         }
         val sectionPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = primaryColor
-            textSize = 12f
+            textSize = 11.5f
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
         }
         val boldBodyPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = darkText
-            textSize = 10.5f
+            textSize = 10f
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
         }
         val bodyPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = darkText
-            textSize = 10f
+            textSize = 9.8f
         }
         val mutedPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = mutedText
-            textSize = 9f
+            textSize = 8.8f
         }
         val totalPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = primaryColor
-            textSize = 16f
+            textSize = 15.5f
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
         }
 
@@ -122,16 +126,16 @@ object QuotePdf {
             canvas = page.canvas
 
             val miniHeaderPaint = Paint().apply { color = primaryColor }
-            canvas.drawRect(0f, 0f, pageWidth.toFloat(), 44f, miniHeaderPaint)
+            canvas.drawRect(0f, 0f, pageWidth.toFloat(), 40f, miniHeaderPaint)
             val docLabel = if (isInvoice) (if (isEs) "FACTURA" else "INVOICE") else (if (isEs) "COTIZACIÓN" else "ESTIMATE")
-            val hdrText = "${brandName.ifBlank { "ApexBid" }} · $docLabel #${quote.id.toString().padStart(4, '0')} (${quote.clientName})"
+            val hdrText = "${brandName.ifBlank { "ApexBid" }} · $docLabel #${quote.id.toString().padStart(4, '0')} · ${quote.clientName}"
             val smallHdrPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = Color.WHITE
-                textSize = 11f
+                textSize = 10.5f
                 typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
             }
-            canvas.drawText(hdrText, marginX, 27f, smallHdrPaint)
-            return 66f
+            canvas.drawText(hdrText.take(88), marginX, 25f, smallHdrPaint)
+            return 62f
         }
 
         // Page 1 Header Banner
@@ -147,32 +151,36 @@ object QuotePdf {
             null
         }
         if (logoBmp != null) {
-            val destRect = RectF(marginX, 18f, marginX + 60f, 78f)
+            val destRect = RectF(marginX, 18f, marginX + 56f, 74f)
             val clipPath = Path().apply { addRoundRect(RectF(destRect), 10f, 10f, Path.Direction.CW) }
             canvas.save()
             canvas.clipPath(clipPath)
             canvas.drawBitmap(logoBmp, null, destRect, null)
             canvas.restore()
-            textStartX = marginX + 72f
+            textStartX = marginX + 66f
         }
-
-        canvas.drawText(brandName.ifBlank { "ApexBid" }, textStartX, 42f, titlePaint)
-        val subParts = buildList {
-            add(if (isEs) "Servicios Eléctricos Residenciales y Comerciales" else "Residential & Commercial Electrical Services")
-            if (companyLicense.isNotBlank()) add("Lic: $companyLicense")
-            if (companyPhone.isNotBlank()) add("Tel: $companyPhone")
-        }.joinToString("  ·  ")
-        canvas.drawText(subParts, textStartX, 62f, subtitlePaint)
 
         val docTitle = if (isInvoice) (if (isEs) "FACTURA" else "INVOICE") else (if (isEs) "COTIZACIÓN" else "ESTIMATE")
         val docNum = "#${quote.id.toString().padStart(4, '0')}"
-        val rightTitleW = titlePaint.measureText(docTitle)
-        canvas.drawText(docTitle, pageWidth - marginX - rightTitleW, 42f, titlePaint)
+        val rightTitleW = docTitlePaint.measureText(docTitle)
         val rightSub = "$docNum · ${dateFmt.format(Date(quote.createdAt))}"
         val rightSubW = subtitlePaint.measureText(rightSub)
-        canvas.drawText(rightSub, pageWidth - marginX - rightSubW, 62f, subtitlePaint)
+        val rightBlockLeft = pageWidth - marginX - maxOf(rightTitleW, rightSubW) - 10f
 
-        var y = 116f
+        val displayBrand = brandName.ifBlank { "ApexBid" }
+        canvas.drawText(displayBrand, textStartX, 40f, titlePaint)
+        val subLine = buildList {
+            if (companyLicense.isNotBlank()) add("Lic: $companyLicense")
+            if (companyPhone.isNotBlank()) add("Tel: $companyPhone")
+        }.joinToString(" · ").ifBlank {
+            if (isEs) "Servicios Eléctricos" else "Electrical Services"
+        }
+        canvas.drawText(subLine.take(44), textStartX, 60f, subtitlePaint)
+
+        canvas.drawText(docTitle, pageWidth - marginX - rightTitleW, 40f, docTitlePaint)
+        canvas.drawText(rightSub, pageWidth - marginX - rightSubW, 60f, subtitlePaint)
+
+        var y = 114f
 
         // Client Card
         val cardPaint = Paint().apply { color = lightBg }
@@ -194,7 +202,7 @@ object QuotePdf {
         if (quote.clientAddress.isNotBlank()) {
             canvas.drawText(quote.clientAddress, marginX + 12f, y + 64f, mutedPaint)
         }
-        y += 92f
+        y += 90f
 
         // Services Table Header
         canvas.drawText(if (isEs) "SERVICIOS INCLUIDOS" else "INCLUDED SERVICES", marginX, y, sectionPaint)
@@ -209,19 +217,30 @@ object QuotePdf {
         canvas.drawText(if (isEs) "Descripción del Servicio" else "Service Description", marginX + 8f, y + 15f, tblHdrText)
         val amtHdr = if (isEs) "Importe" else "Amount"
         canvas.drawText(amtHdr, pageWidth - marginX - 8f - tblHdrText.measureText(amtHdr), y + 15f, tblHdrText)
-        y += 34f
+        y += 32f
 
         val lineItemsMap = extractLineItemsMapFromObservations(quote.observations)
         val serviceParts = quote.serviceName.split(" / ").filter { it.isNotBlank() }
         val extraMat = extractExtraMaterialsFromObservations(quote.observations)
-        val sumFromMap = lineItemsMap.values.sumOf { it.getOrNull(4) ?: 0.0 }
+        val netServiceBudget = (quote.total - extraMat - taxOrPermitAmount).coerceAtLeast(0.0)
+        val mappedValues = lineItemsMap.values.toList()
+        val mappedSum = mappedValues.sumOf { it.getOrNull(4) ?: 0.0 }
 
         serviceParts.forEachIndexed { idx, rawPart ->
             val cleanName = rawPart.split("|").let { arr ->
                 if (arr.size >= 2) (if (isEs) arr[1].trim() else arr[0].trim()) else rawPart.trim()
+            }.removePrefix("• ").trim()
+
+            val mappedAmount = mappedValues.getOrNull(idx)?.getOrNull(4)
+            val fallbackAmount = when {
+                mappedAmount != null && mappedAmount > 0.0 -> mappedAmount
+                serviceParts.size == 1 -> netServiceBudget
+                mappedSum > 0.0 && mappedSum < netServiceBudget -> {
+                    val remaining = (netServiceBudget - mappedSum) / (serviceParts.size - mappedValues.size).coerceAtLeast(1)
+                    remaining.coerceAtLeast(0.0)
+                }
+                else -> 0.0
             }
-            val linePrice = lineItemsMap.values.elementAtOrNull(idx)?.getOrNull(4)
-                ?: if (sumFromMap == 0.0 && serviceParts.size == 1) (quote.total - extraMat - taxOrPermitAmount).coerceAtLeast(0.0) else null
 
             val wrapped = wrapText("• $cleanName", bodyPaint, contentWidth - 95f)
             val neededH = wrapped.size * 14f + 6f
@@ -230,8 +249,8 @@ object QuotePdf {
             }
             wrapped.forEachIndexed { lineIdx, line ->
                 canvas.drawText(line, marginX + 6f, y, bodyPaint)
-                if (lineIdx == 0 && linePrice != null && linePrice > 0.0) {
-                    val pStr = money.format(linePrice)
+                if (lineIdx == 0 && fallbackAmount > 0.0) {
+                    val pStr = money.format(fallbackAmount)
                     canvas.drawText(pStr, pageWidth - marginX - 8f - boldBodyPaint.measureText(pStr), y, boldBodyPaint)
                 }
                 y += 14f
@@ -267,7 +286,7 @@ object QuotePdf {
         canvas.drawText("TOTAL", totalBox.left + 12f, totalBox.top + 21f, boldBodyPaint)
         val totalStr = money.format(quote.total)
         canvas.drawText(totalStr, totalBox.right - 12f - totalPaint.measureText(totalStr), totalBox.top + 22f, totalPaint)
-        y += 48f
+        y += 46f
 
         // Scope of Work (Multi-page aware)
         val scopeText = if (isEs) quote.descriptionEs.ifBlank { quote.descriptionEn } else quote.descriptionEn.ifBlank { quote.descriptionEs }
@@ -276,13 +295,16 @@ object QuotePdf {
             canvas.drawText(if (isEs) "ALCANCE DEL TRABAJO" else "SCOPE OF WORK", marginX, y, sectionPaint)
             y += 15f
             scopeText.lines().forEach { paragraph ->
-                val pLines = if (paragraph.isBlank()) listOf("") else wrapText(paragraph, bodyPaint, contentWidth)
-                pLines.forEach { ln ->
+                val trimmed = paragraph.trim()
+                val isBullet = trimmed.startsWith("•")
+                val pLines = if (trimmed.isEmpty()) listOf("") else wrapText(trimmed, bodyPaint, contentWidth - (if (isBullet) 12f else 0f))
+                pLines.forEachIndexed { lIdx, ln ->
                     if (y + 14f > bottomLimit) {
                         y = startNewPage()
                     }
-                    canvas.drawText(ln, marginX, y, bodyPaint)
-                    y += 13.5f
+                    val xPos = if (isBullet && lIdx > 0) marginX + 10f else marginX
+                    canvas.drawText(ln, xPos, y, bodyPaint)
+                    y += 14f
                 }
             }
             y += 8f
@@ -299,7 +321,7 @@ object QuotePdf {
                     y = startNewPage()
                 }
                 canvas.drawText(ln, marginX, y, mutedPaint)
-                y += 12.5f
+                y += 13f
             }
             y += 10f
         }
