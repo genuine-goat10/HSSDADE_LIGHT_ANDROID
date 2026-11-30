@@ -3200,12 +3200,73 @@ fun ClientsScreen(
         }
     }
 
+    var clientSearchQuery by remember { mutableStateOf("") }
+    val filteredClients = remember(clients, clientSearchQuery) {
+        val q = clientSearchQuery.trim().lowercase()
+        if (q.isEmpty()) {
+            clients
+        } else {
+            clients.filter { c ->
+                val digitsOnlyQuery = q.filter { it.isDigit() }
+                val phoneDigits = c.phone.filter { it.isDigit() }
+                c.name.lowercase().contains(q) ||
+                    c.phone.lowercase().contains(q) ||
+                    (digitsOnlyQuery.isNotEmpty() && phoneDigits.contains(digitsOnlyQuery)) ||
+                    c.email.lowercase().contains(q) ||
+                    c.address.lowercase().contains(q)
+            }
+        }
+    }
+
     val listContent: @Composable () -> Unit = {
         Column(Modifier.fillMaxSize()) {
-            Text(tr(lang, "Saved Clients (${clients.size})", "Clientes guardados (${clients.size})"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            Text(
+                tr(
+                    lang,
+                    "Saved Clients (${filteredClients.size}/${clients.size})",
+                    "Clientes guardados (${filteredClients.size}/${clients.size})"
+                ),
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold
+            )
             Spacer(Modifier.height(6.dp))
+            OutlinedTextField(
+                value = clientSearchQuery,
+                onValueChange = { clientSearchQuery = it },
+                label = {
+                    Text(
+                        tr(
+                            lang,
+                            "Search by name, phone, email or address...",
+                            "Buscar por nombre, teléfono, email o dirección..."
+                        )
+                    )
+                },
+                leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+                trailingIcon = {
+                    if (clientSearchQuery.isNotEmpty()) {
+                        IconButton(onClick = { clientSearchQuery = "" }) {
+                            Icon(Icons.Filled.Clear, contentDescription = "Clear")
+                        }
+                    }
+                },
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true
+            )
+            Spacer(Modifier.height(6.dp))
+            if (filteredClients.isEmpty()) {
+                Text(
+                    text = if (clientSearchQuery.isNotBlank()) {
+                        tr(lang, "No matching clients found.", "No se encontraron clientes con esa búsqueda.")
+                    } else {
+                        tr(lang, "No saved clients yet.", "Todavía no hay clientes guardados.")
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
             LazyColumn {
-                items(clients, key = { it.id }) { c ->
+                items(filteredClients, key = { it.id }) { c ->
                     var selectedClientForHistory by remember { mutableStateOf<ClientEntity?>(null) }
                     var historyFilterType by remember { mutableStateOf("ALL") }
                     if (selectedClientForHistory != null) {
@@ -4681,83 +4742,6 @@ fun QuoteScreen(
 
     val rightColumn: @Composable () -> Unit = {
         Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
-            var relocTargetInput by remember { mutableStateOf("") }
-            var wireTypeInput by remember { mutableStateOf("THHN / THWN-2") }
-            val wirePresets = listOf("THHN / THWN-2", "Romex NM-B", "MC Cable", "UF-B", "Low Voltage / Data")
-            val relocPresets = listOf(
-                tr(lang, "Outlets", "Tomas"),
-                tr(lang, "Panel / Subpanel", "Panel / Subpanel"),
-                tr(lang, "Lights / Fans", "Luces / Vent."),
-                tr(lang, "Switch / Circuit", "Switch / Circuito")
-            )
-            Card(
-                Modifier.fillMaxWidth(),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f))
-            ) {
-                Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(
-                        tr(lang, "Relocation & Wiring / Rewiring Type", "Reubicación y Tipo de Alambrado / Realambrado"),
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Row(
-                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        relocPresets.forEach { preset ->
-                            FilterChip(
-                                selected = relocTargetInput.equals(preset, ignoreCase = true),
-                                onClick = {
-                                    relocTargetInput = if (relocTargetInput.equals(preset, ignoreCase = true)) "" else preset
-                                },
-                                label = { Text(preset, style = MaterialTheme.typography.labelSmall) }
-                            )
-                        }
-                    }
-                    OutlinedTextField(
-                        value = relocTargetInput,
-                        onValueChange = { relocTargetInput = it },
-                        label = { Text(tr(lang, "Relocate service (e.g. outlet, panel)", "Reubicar servicio (ej. tomas, panel)")) },
-                        modifier = Modifier.fillMaxWidth(),
-                        singleLine = true
-                    )
-                    Row(
-                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        wirePresets.forEach { wPreset ->
-                            FilterChip(
-                                selected = wireTypeInput.equals(wPreset, ignoreCase = true),
-                                onClick = { wireTypeInput = wPreset },
-                                label = { Text(wPreset, style = MaterialTheme.typography.labelSmall) }
-                            )
-                        }
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                        OutlinedTextField(
-                            value = wireTypeInput,
-                            onValueChange = { wireTypeInput = it },
-                            label = { Text(tr(lang, "Wiring / Rewiring type", "Tipo de alambrado / realambrado")) },
-                            modifier = Modifier.weight(1f),
-                            singleLine = true
-                        )
-                        FilledTonalButton(
-                            onClick = {
-                                val built = buildRelocationAndWiringNote(lang, relocTargetInput, wireTypeInput)
-                                if (built.isNotBlank()) {
-                                    notes = if (notes.isBlank()) built else "$notes · $built"
-                                    val (genEs, genEn) = buildSmartDescriptions(selectedWithQty, descEs, descEn, notes)
-                                    descEs = genEs
-                                    descEn = genEn
-                                }
-                            }
-                        ) {
-                            Text(tr(lang, "Add", "Añadir"))
-                        }
-                    }
-                }
-            }
-
             Row(
                 Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
