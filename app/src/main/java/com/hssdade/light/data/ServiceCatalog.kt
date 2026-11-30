@@ -45,6 +45,7 @@ object ServiceCatalog {
         ServiceItem(66, "Iluminación y ventilación", "Luces LED de paso o zócalo en escaleras y pasillos", "Stair & Toe-Kick LED Step Lights Installation", 2.5, 95.0),
         ServiceItem(65, "Iluminación y ventilación", "Instalación de lámpara colgante o araña pesada", "Heavy Chandelier / Statement Pendant Installation", 2.5, 65.0),
         ServiceItem(64, "Iluminación y ventilación", "Iluminación LED de acento en nichos, repisas o vitrinas", "Accent LED Lighting for Niches, Shelves or Display Cases", 2.0, 75.0),
+        ServiceItem(72, "Iluminación y ventilación", "Luz de pared", "Wall Light Installation", 1.5, 40.0),
 
         // === 3. Circuitos nuevos, Mini-Splits y A/C (Originales + Nuevos) ===
         ServiceItem(19, "Circuitos nuevos", "Circuito dedicado 120V/20A para electrodoméstico o garaje", "Dedicated 120V/20A Appliance or Garage Circuit", 2.25, 90.0),
