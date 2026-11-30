@@ -67,6 +67,8 @@ object ServiceCatalog {
         ServiceItem(68, "Circuitos nuevos", "Circuito dedicado para bomba de pozo, achique o filtración", "Dedicated Circuit for Well, Sump or Filtration Pump", 2.75, 145.0),
         ServiceItem(67, "Circuitos nuevos", "Reparación o reemplazo de tubería / conduit dañado", "Damaged Conduit Section Repair or Replacement", 1.75, 55.0),
         ServiceItem(63, "Circuitos nuevos", "Circuito y conexión de termostato inteligente / relé HVAC", "Smart Thermostat / HVAC Control Relay & Wiring", 1.75, 85.0),
+        ServiceItem(70, "Circuitos nuevos", "Alambrado", "Wiring", 3.0, 95.0),
+        ServiceItem(71, "Circuitos nuevos", "Servicio de reubicación", "Relocation Service", 2.5, 65.0),
 
         // === 4. Paneles, protección y diagnóstico (Originales + Nuevos) ===
         ServiceItem(28, "Paneles, protección y diagnóstico", "Actualización de panel eléctrico principal a 200A", "200A Main Service Panel Upgrade", 6.5, 480.0),
