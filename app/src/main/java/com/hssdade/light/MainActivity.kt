@@ -5936,7 +5936,7 @@ object ProPlanManager {
             if (lang == "es") "Pagos: $dep% anticipo · $fin% contra entrega"
             else "Payments: $dep% deposit · $fin% upon completion"
         }
-        return if (customFooter.isNotBlank()) "$pctSummary · $customFooter" else pctSummary
+        return if (customFooter.isNotBlank()) customFooter else pctSummary
     }
 
     fun savePdfTemplateConfig(
