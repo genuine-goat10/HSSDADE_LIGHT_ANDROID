@@ -372,17 +372,73 @@ object QuotePdf {
             y += 8f
         }
 
-        val cleanNotes = q.observations.replace(Regex("""\[\[.*?\]\]"""), "").trim()
-        if (cleanNotes.isNotBlank()) {
+        val cleanNotes = q.observations
+            .replace(Regex("""\[Extra Materials:[^\]]*\]""", RegexOption.DOT_MATCHES_ALL), "")
+            .replace(Regex("""\[Tax/Permits:[^\]]*\]""", RegexOption.DOT_MATCHES_ALL), "")
+            .replace(Regex("""\[LineItems:[^\]]*\]""", RegexOption.DOT_MATCHES_ALL), "")
+            .replace(Regex("""\b\d+=\d+:[0-9.:|=-]+"""), "")
+            .replace(Regex("""(?:\s*·\s*){2,}"""), " · ")
+            .trim()
+            .removePrefix("·")
+            .removeSuffix("·")
+            .trim()
+
+        val validityDaysPref = try {
+            context.getSharedPreferences("apexbid_pro_plan", Context.MODE_PRIVATE)
+                .getInt("pro_pdf_validity_days", 15)
+                .coerceIn(1, 365)
+        } catch (_: Exception) {
+            15
+        }
+
+        val notesSectionLines = buildList {
+            if (cleanNotes.isNotBlank()) {
+                add(cleanNotes)
+            }
+            val validityBullet = if (isEs) {
+                "• Validez de la cotización: $validityDaysPref días calendario."
+            } else {
+                "• Quote validity: $validityDaysPref calendar days."
+            }
+            if (!isInvoice && (cleanNotes.isBlank() || (!cleanNotes.contains("Validez", ignoreCase = true) && !cleanNotes.contains("validity", ignoreCase = true)))) {
+                add(validityBullet)
+            }
+            if (footerText.isNotBlank()) {
+                val paymentLine = if (footerText.startsWith("•")) footerText else "• $footerText"
+                if (cleanNotes.isBlank() || !cleanNotes.contains(footerText, ignoreCase = true)) {
+                    add(paymentLine)
+                }
+            }
+            val warrantyBullet = if (isEs) {
+                "• 1 año de garantía en mano de obra según normas NEC."
+            } else {
+                "• 1-year workmanship warranty in accordance with NEC standards."
+            }
+            if (cleanNotes.isBlank() || (!cleanNotes.contains("garantía", ignoreCase = true) && !cleanNotes.contains("warranty", ignoreCase = true))) {
+                add(warrantyBullet)
+            }
+        }
+
+        if (notesSectionLines.isNotEmpty()) {
             if (y + 32f > bottomLimit) y = startNewPage()
             canvas.drawText(if (isEs) "NOTAS Y CONDICIONES" else "NOTES & TERMS", marginX, y, sectionPaint)
             y += 14f
-            wrapText(cleanNotes, mutedPaint, contentWidth).forEach { ln ->
-                if (y + 13f > bottomLimit) {
-                    y = startNewPage()
+            notesSectionLines.forEach { block ->
+                block.lines().forEach { rawLn ->
+                    val trimmedLn = rawLn.trim()
+                    if (trimmedLn.isNotEmpty()) {
+                        val isBullet = trimmedLn.startsWith("•") || trimmedLn.startsWith("-")
+                        val wrappedLn = wrapText(trimmedLn, mutedPaint, contentWidth - (if (isBullet) 8f else 0f))
+                        wrappedLn.forEachIndexed { idx, ln ->
+                            if (y + 13f > bottomLimit) {
+                                y = startNewPage()
+                            }
+                            val xOff = if (isBullet && idx > 0) marginX + 8f else marginX
+                            canvas.drawText(ln, xOff, y, mutedPaint)
+                            y += 13f
+                        }
+                    }
                 }
-                canvas.drawText(ln, marginX, y, mutedPaint)
-                y += 13f
             }
             y += 10f
         }
@@ -452,7 +508,7 @@ object QuotePdf {
 
         val safeClient = q.clientName.replace(Regex("[^A-Za-z0-9_-]"), "_").take(24).ifBlank { "Client" }
         val prefix = if (isInvoice) "Invoice" else "Estimate"
-        val fileName = "${prefix}_${safeClient}_${q.id}.pdf"
+        val fileName = "${prefix}_${safeClient}_${q.id}_${System.currentTimeMillis() % 100000}.pdf"
         val outFile = File(context.cacheDir, fileName)
         FileOutputStream(outFile).use { doc.writeTo(it) }
         doc.close()
