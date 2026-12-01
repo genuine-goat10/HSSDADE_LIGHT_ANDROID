@@ -549,7 +549,7 @@ fun WorkOrderSheetDialog(
                                 Canvas(Modifier.fillMaxSize()) {
                                     (strokes + listOf(currentStroke)).forEach { pts ->
                                         if (pts.size >= 2) {
-                                            val p = Path().apply {
+                                            val p = androidx.compose.ui.graphics.Path().apply {
                                                 moveTo(pts[0].x, pts[0].y)
                                                 for (i in 1 until pts.size) lineTo(pts[i].x, pts[i].y)
                                             }
