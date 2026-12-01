@@ -43,9 +43,66 @@ data class PdfQuoteInput(
 object QuotePdf {
     data class GeneratedPdf(val fileName: String, val uri: Uri?)
 
+    private fun extractField(obj: Any, vararg names: String): Any? {
+        if (obj is Map<*, *>) {
+            for (n in names) {
+                if (obj.containsKey(n)) return obj[n]
+            }
+            return null
+        }
+        val cls = obj.javaClass
+        for (n in names) {
+            try {
+                val getter = cls.getMethod("get" + n.replaceFirstChar { it.uppercase() })
+                return getter.invoke(obj)
+            } catch (_: Exception) { }
+            try {
+                val field = cls.getDeclaredField(n)
+                field.isAccessible = true
+                return field.get(obj)
+            } catch (_: Exception) { }
+        }
+        return null
+    }
+
+    private fun toPdfQuoteInput(source: Any): PdfQuoteInput {
+        if (source is PdfQuoteInput) return source
+        val idVal = (extractField(source, "id", "quoteId") as? Number)?.toInt() ?: 1
+        val clientName = extractField(source, "clientName", "customerName", "client")?.toString() ?: ""
+        val clientPhone = extractField(source, "clientPhone", "customerPhone", "phone")?.toString() ?: ""
+        val clientEmail = extractField(source, "clientEmail", "customerEmail", "email")?.toString() ?: ""
+        val clientAddress = extractField(source, "clientAddress", "jobAddress", "address")?.toString() ?: ""
+        val serviceName = extractField(source, "serviceName", "services", "title")?.toString() ?: ""
+        val descriptionEs = extractField(source, "descriptionEs", "scopeEs", "description")?.toString() ?: ""
+        val descriptionEn = extractField(source, "descriptionEn", "scopeEn")?.toString() ?: ""
+        val observations = extractField(source, "observations", "notes")?.toString() ?: ""
+        val photoUris = extractField(source, "photoUris", "photos")?.toString() ?: ""
+        val signatureData = extractField(source, "signatureData", "signature")?.toString() ?: ""
+        val total = (extractField(source, "total", "totalAmount", "amount") as? Number)?.toDouble() ?: 0.0
+        val status = extractField(source, "status")?.toString() ?: "Cotizada"
+        val createdAt = (extractField(source, "createdAt", "timestamp", "dateMillis") as? Number)?.toLong()
+            ?: System.currentTimeMillis()
+        return PdfQuoteInput(
+            id = idVal,
+            clientName = clientName,
+            clientPhone = clientPhone,
+            clientEmail = clientEmail,
+            clientAddress = clientAddress,
+            serviceName = serviceName,
+            descriptionEs = descriptionEs,
+            descriptionEn = descriptionEn,
+            observations = observations,
+            photoUris = photoUris,
+            signatureData = signatureData,
+            total = total,
+            status = status,
+            createdAt = createdAt
+        )
+    }
+
     fun create(
         context: Context,
-        quote: PdfQuoteInput,
+        quote: Any,
         companyLicense: String = "",
         companyPhone: String = "",
         brandName: String = "ApexBid",
@@ -53,6 +110,7 @@ object QuotePdf {
         taxOrPermitAmount: Double = 0.0,
         paymentScheduleText: String = ""
     ): GeneratedPdf {
+        val q = toPdfQuoteInput(quote)
         val doc = PdfDocument()
         val pageWidth = 612
         val pageHeight = 792
@@ -61,7 +119,7 @@ object QuotePdf {
         val bottomLimit = pageHeight - 66f
 
         val isEs = languageCode == "es"
-        val isInvoice = quote.status == "Facturada"
+        val isInvoice = q.status == "Facturada"
         val money = NumberFormat.getCurrencyInstance(Locale.US)
         val dateFmt = SimpleDateFormat("MM/dd/yyyy", Locale.US)
 
@@ -147,7 +205,7 @@ object QuotePdf {
             val miniHeaderPaint = Paint().apply { color = primaryColor }
             canvas.drawRect(0f, 0f, pageWidth.toFloat(), 40f, miniHeaderPaint)
             val docLabel = if (isInvoice) (if (isEs) "FACTURA" else "INVOICE") else (if (isEs) "COTIZACIÓN" else "ESTIMATE")
-            val hdrText = "${brandName.ifBlank { "ApexBid" }} · $docLabel #${quote.id.toString().padStart(4, '0')} · ${quote.clientName}"
+            val hdrText = "${brandName.ifBlank { "ApexBid" }} · $docLabel #${q.id.toString().padStart(4, '0')} · ${q.clientName}"
             val smallHdrPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = Color.WHITE
                 textSize = 10.5f
@@ -157,7 +215,6 @@ object QuotePdf {
             return 62f
         }
 
-        // Page 1 Header Banner
         val headerPaint = Paint().apply { color = primaryColor }
         canvas.drawRect(0f, 0f, pageWidth.toFloat(), 96f, headerPaint)
 
@@ -179,9 +236,9 @@ object QuotePdf {
         }
 
         val docTitle = if (isInvoice) (if (isEs) "FACTURA" else "INVOICE") else (if (isEs) "COTIZACIÓN" else "ESTIMATE")
-        val docNum = "#${quote.id.toString().padStart(4, '0')}"
+        val docNum = "#${q.id.toString().padStart(4, '0')}"
         val rightTitleW = docTitlePaint.measureText(docTitle)
-        val rightSub = "$docNum · ${dateFmt.format(Date(quote.createdAt))}"
+        val rightSub = "$docNum · ${dateFmt.format(Date(q.createdAt))}"
         val rightSubW = subtitlePaint.measureText(rightSub)
 
         val displayBrand = brandName.ifBlank { "ApexBid" }
@@ -199,7 +256,6 @@ object QuotePdf {
 
         var y = 114f
 
-        // Client Card
         val cardPaint = Paint().apply { color = lightBg }
         val strokePaint = Paint().apply {
             color = borderColor
@@ -211,17 +267,16 @@ object QuotePdf {
         canvas.drawRoundRect(clientRect, 8f, 8f, strokePaint)
 
         canvas.drawText(if (isEs) "CLIENTE / PROYECTO" else "CUSTOMER / PROJECT", marginX + 12f, y + 18f, sectionPaint)
-        canvas.drawText(quote.clientName, marginX + 12f, y + 35f, boldBodyPaint)
-        val contactLine = listOf(quote.clientPhone, quote.clientEmail).filter { it.isNotBlank() }.joinToString("   |   ")
+        canvas.drawText(q.clientName, marginX + 12f, y + 35f, boldBodyPaint)
+        val contactLine = listOf(q.clientPhone, q.clientEmail).filter { it.isNotBlank() }.joinToString("   |   ")
         if (contactLine.isNotBlank()) {
             canvas.drawText(contactLine, marginX + 12f, y + 50f, bodyPaint)
         }
-        if (quote.clientAddress.isNotBlank()) {
-            canvas.drawText(quote.clientAddress, marginX + 12f, y + 64f, mutedPaint)
+        if (q.clientAddress.isNotBlank()) {
+            canvas.drawText(q.clientAddress, marginX + 12f, y + 64f, mutedPaint)
         }
         y += 90f
 
-        // Services Table Header
         canvas.drawText(if (isEs) "SERVICIOS INCLUIDOS" else "INCLUDED SERVICES", marginX, y, sectionPaint)
         y += 10f
         val tblHeaderPaint = Paint().apply { color = primaryColor }
@@ -238,8 +293,8 @@ object QuotePdf {
         canvas.drawText(amtHdr, pageWidth - marginX - 8f - tblHdrText.measureText(amtHdr), y + 15f, tblHdrText)
         y += 32f
 
-        val serviceParts: List<String> = quote.serviceName.split(" / ").filter { it.isNotBlank() }
-        val netServiceBudget: Double = (quote.total - taxOrPermitAmount).coerceAtLeast(0.0)
+        val serviceParts: List<String> = q.serviceName.split(" / ").filter { it.isNotBlank() }
+        val netServiceBudget: Double = (q.total - taxOrPermitAmount).coerceAtLeast(0.0)
         val partCount: Int = serviceParts.size.coerceAtLeast(1)
 
         serviceParts.forEach { rawPart ->
@@ -275,7 +330,6 @@ object QuotePdf {
             y += 6f
         }
 
-        // Totals Block
         val totalsHeight = 46f + (if (taxOrPermitAmount > 0.0) 16f else 0f)
         if (y + totalsHeight > bottomLimit) {
             y = startNewPage()
@@ -293,12 +347,11 @@ object QuotePdf {
         canvas.drawRoundRect(totalBox, 6f, 6f, cardPaint)
         canvas.drawRoundRect(totalBox, 6f, 6f, strokePaint)
         canvas.drawText("TOTAL", totalBox.left + 12f, totalBox.top + 21f, boldBodyPaint)
-        val totalStr = money.format(quote.total)
+        val totalStr = money.format(q.total)
         canvas.drawText(totalStr, totalBox.right - 12f - totalPaint.measureText(totalStr), totalBox.top + 22f, totalPaint)
         y += 46f
 
-        // Scope of Work
-        val scopeText = if (isEs) quote.descriptionEs.ifBlank { quote.descriptionEn } else quote.descriptionEn.ifBlank { quote.descriptionEs }
+        val scopeText = if (isEs) q.descriptionEs.ifBlank { q.descriptionEn } else q.descriptionEn.ifBlank { q.descriptionEs }
         if (scopeText.isNotBlank()) {
             if (y + 34f > bottomLimit) y = startNewPage()
             canvas.drawText(if (isEs) "ALCANCE DEL TRABAJO" else "SCOPE OF WORK", marginX, y, sectionPaint)
@@ -319,8 +372,7 @@ object QuotePdf {
             y += 8f
         }
 
-        // Notes / Observations
-        val cleanNotes = quote.observations.replace(Regex("""\[\[.*?\]\]"""), "").trim()
+        val cleanNotes = q.observations.replace(Regex("""\[\[.*?\]\]"""), "").trim()
         if (cleanNotes.isNotBlank()) {
             if (y + 32f > bottomLimit) y = startNewPage()
             canvas.drawText(if (isEs) "NOTAS Y CONDICIONES" else "NOTES & TERMS", marginX, y, sectionPaint)
@@ -335,8 +387,7 @@ object QuotePdf {
             y += 10f
         }
 
-        // Attached Job Photos
-        val photoPaths = quote.photoUris.split("|").filter { it.isNotBlank() && File(it).exists() }
+        val photoPaths = q.photoUris.split("|").filter { it.isNotBlank() && File(it).exists() }
         if (photoPaths.isNotEmpty()) {
             if (y + 115f > bottomLimit) y = startNewPage()
             canvas.drawText(if (isEs) "EVIDENCIA FOTOGRÁFICA" else "JOB SITE PHOTOS", marginX, y, sectionPaint)
@@ -362,8 +413,7 @@ object QuotePdf {
             y += 116f
         }
 
-        // Customer Signature Block
-        if (quote.signatureData.isNotBlank()) {
+        if (q.signatureData.isNotBlank()) {
             if (y + 85f > bottomLimit) y = startNewPage()
             canvas.drawText(if (isEs) "FIRMA DE ACEPTACIÓN DEL CLIENTE" else "CUSTOMER ACCEPTANCE SIGNATURE", marginX, y, sectionPaint)
             y += 8f
@@ -376,7 +426,7 @@ object QuotePdf {
                 strokeCap = Paint.Cap.ROUND
                 strokeJoin = Paint.Join.ROUND
             }
-            quote.signatureData.split(";").forEach { strokeStr ->
+            q.signatureData.split(";").forEach { strokeStr ->
                 val pts = strokeStr.split("|").mapNotNull { pair ->
                     val xy = pair.split(",")
                     if (xy.size == 2) {
@@ -400,9 +450,9 @@ object QuotePdf {
         drawFooterOnPage(canvas, pageNumber)
         doc.finishPage(page)
 
-        val safeClient = quote.clientName.replace(Regex("[^A-Za-z0-9_-]"), "_").take(24).ifBlank { "Client" }
+        val safeClient = q.clientName.replace(Regex("[^A-Za-z0-9_-]"), "_").take(24).ifBlank { "Client" }
         val prefix = if (isInvoice) "Invoice" else "Estimate"
-        val fileName = "${prefix}_${safeClient}_${quote.id}.pdf"
+        val fileName = "${prefix}_${safeClient}_${q.id}.pdf"
         val outFile = File(context.cacheDir, fileName)
         FileOutputStream(outFile).use { doc.writeTo(it) }
         doc.close()
