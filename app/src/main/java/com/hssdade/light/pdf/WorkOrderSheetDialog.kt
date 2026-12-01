@@ -105,8 +105,7 @@ fun WorkOrderSheetDialog(
     val grandTotal = totalLabor + totalMaterials + taxAmount
 
     fun expandNotesToWorkLines(raw: String): List<String> {
-        val parts = raw.split(";", "
-", "•")
+        val parts = raw.split(";", "\\n", "•")
             .map { it.trim().removePrefix("-").trim() }
             .filter { it.isNotEmpty() }
         return parts.map { p ->
