@@ -165,7 +165,6 @@ object QuotePdf {
         val rightTitleW = docTitlePaint.measureText(docTitle)
         val rightSub = "$docNum · ${dateFmt.format(Date(quote.createdAt))}"
         val rightSubW = subtitlePaint.measureText(rightSub)
-        val rightBlockLeft = pageWidth - marginX - maxOf(rightTitleW, rightSubW) - 10f
 
         val displayBrand = brandName.ifBlank { "ApexBid" }
         canvas.drawText(displayBrand, textStartX, 40f, titlePaint)
@@ -225,32 +224,41 @@ object QuotePdf {
         val serviceParts = quote.serviceName.split(" / ").filter { it.isNotBlank() }
         val extraMat = extractExtraMaterialsFromObservations(quote.observations)
         val netServiceBudget = (quote.total - extraMat - taxOrPermitAmount).coerceAtLeast(0.0)
-        val mappedValues = lineItemsMap.values.toList()
-        val mappedSum = mappedValues.sumOf { it.getOrNull(4) ?: 0.0 }
+        val mappedValues: List<List<Double>> = lineItemsMap.values.toList()
+        val mappedSum: Double = mappedValues.sumOf { row ->
+            val v = row.getOrNull(4)
+            v ?: 0.0
+        }
 
         serviceParts.forEachIndexed { idx, rawPart ->
             val rawTrimmed = rawPart.trim()
             val qtyMatch = Regex("""^\(x(\d+)\)\s*(.+)$""").find(rawTrimmed)
-            val itemCount = (qtyMatch?.groupValues?.get(1)?.toIntOrNull() ?: 1).coerceAtLeast(1)
-            val namePart = qtyMatch?.groupValues?.get(2) ?: rawTrimmed
+            val itemCount: Int = (qtyMatch?.groupValues?.get(1)?.toIntOrNull() ?: 1).coerceAtLeast(1)
+            val namePart: String = qtyMatch?.groupValues?.get(2) ?: rawTrimmed
 
-            val cleanName = namePart.split("|").let { arr ->
+            val cleanName: String = namePart.split("|").let { arr ->
                 if (arr.size >= 2) (if (isEs) arr[1].trim() else arr[0].trim()) else namePart.trim()
             }.removePrefix("• ").trim()
-            val displayItemName = if (itemCount > 1 && !cleanName.startsWith("(x")) "(x$itemCount) $cleanName" else cleanName
+            val displayItemName: String = if (itemCount > 1 && !cleanName.startsWith("(x")) "(x$itemCount) $cleanName" else cleanName
 
-            val mappedEntry = mappedValues.getOrNull(idx)
-            val mappedAmount = mappedEntry?.getOrNull(4)
-            val lineTotalAmount = when {
+            val mappedEntry: List<Double>? = mappedValues.getOrNull(idx)
+            val mappedAmount: Double? = mappedEntry?.getOrNull(4)
+            val unmappedCount: Int = (serviceParts.size - mappedValues.size).coerceAtLeast(1)
+
+            val lineTotalAmount: Double = when {
                 mappedAmount != null && mappedAmount > 0.0 -> mappedAmount
                 serviceParts.size == 1 -> netServiceBudget
                 mappedSum > 0.0 && mappedSum < netServiceBudget -> {
-                    val remaining = (netServiceBudget - mappedSum) / (serviceParts.size - mappedValues.size).coerceAtLeast(1)
-                    remaining.coerceAtLeast(0.0)
+                    val remaining: Double = (netServiceBudget - mappedSum) / unmappedCount.toDouble()
+                    if (remaining > 0.0) remaining else 0.0
                 }
                 else -> 0.0
             }
-            val unitPriceAmount = if (lineTotalAmount > 0.0) lineTotalAmount / itemCount else 0.0
+            val unitPriceAmount: Double = if (lineTotalAmount > 0.0 && itemCount > 0) {
+                lineTotalAmount / itemCount.toDouble()
+            } else {
+                0.0
+            }
 
             val wrapped = wrapText("• $displayItemName", bodyPaint, contentWidth - 155f)
             val neededH = wrapped.size * 14f + 6f
