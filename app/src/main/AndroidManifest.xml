@@ -38,7 +38,7 @@
         android:label="@string/app_name"
         android:roundIcon="@drawable/apexbid_icon"
         android:supportsRtl="true"
-        android:theme="@style/Theme.Material3.DayNight.NoActionBar"
+        android:theme="@android:style/Theme.Material.Light.NoActionBar"
         tools:targetApi="31">
 
         <activity
@@ -60,7 +60,7 @@
             <!-- Procesar texto seleccionado desde otras apps -->
             <intent-filter>
                 <action android:name="android.intent.action.PROCESS_TEXT" />
-                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android:intent.category.DEFAULT" />
                 <data android:mimeType="text/plain" />
             </intent-filter>
         </activity>
