@@ -841,8 +841,7 @@ fun ApexBidApp(
                                     companyPhone = settings.companyPhone,
                                     brandName = settings.brandName,
                                     languageCode = lang,
-                                    taxOrPermitAmount = extractTaxOrPermitsFromObservations(q.observations),
-                                    paymentScheduleText = ProPlanManager.buildPaymentScheduleText(context, lang)
+                                    taxOrPermitAmount = extractTaxOrPermitsFromObservations(q.observations)
                                 )
                                 Toast.makeText(context, "PDF: ${generated.fileName}", Toast.LENGTH_SHORT).show()
                                 when (mode) {
