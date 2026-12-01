@@ -226,28 +226,32 @@ object QuotePdf {
         val extraMat = extractExtraMaterialsFromObservations(quote.observations)
         val netServiceBudget = (quote.total - extraMat - taxOrPermitAmount).coerceAtLeast(0.0)
         val mappedValues = lineItemsMap.values.toList()
-        val mappedSum = mappedValues.sumOf { it.getOrNull(4) ?: 0.0 }
 
-        serviceParts.forEachIndexed { idx, rawPart ->
+        val parsedMeta = serviceParts.mapIndexed { idx, rawPart ->
             val rawTrimmed = rawPart.trim()
             val qtyMatch = Regex("""^\(x(\d+)\)\s*(.+)$""").find(rawTrimmed)
             val itemCount = (qtyMatch?.groupValues?.get(1)?.toIntOrNull() ?: 1).coerceAtLeast(1)
             val namePart = qtyMatch?.groupValues?.get(2) ?: rawTrimmed
-
             val cleanName = namePart.split("|").let { arr ->
                 if (arr.size >= 2) (if (isEs) arr[1].trim() else arr[0].trim()) else namePart.trim()
             }.removePrefix("• ").trim()
             val displayItemName = if (itemCount > 1 && !cleanName.startsWith("(x")) "(x$itemCount) $cleanName" else cleanName
+            val explicitAmt = mappedValues.getOrNull(idx)?.getOrNull(4)?.takeIf { it > 0.0 }
+            Triple(itemCount, displayItemName, explicitAmt)
+        }
 
-            val mappedEntry = mappedValues.getOrNull(idx)
-            val mappedAmount = mappedEntry?.getOrNull(4)
+        val allHaveExplicit = parsedMeta.isNotEmpty() && parsedMeta.all { it.third != null }
+        val explicitSum = parsedMeta.sumOf { it.third ?: 0.0 }
+        val totalUnitsWeight = parsedMeta.sumOf { it.first }.coerceAtLeast(1)
+
+        parsedMeta.forEach { (itemCount, displayItemName, explicitAmt) ->
             val lineTotalAmount = when {
-                mappedAmount != null && mappedAmount > 0.0 -> mappedAmount
-                serviceParts.size == 1 -> netServiceBudget
-                mappedSum > 0.0 && mappedSum < netServiceBudget -> {
-                    val remaining = (netServiceBudget - mappedSum) / (serviceParts.size - mappedValues.size).coerceAtLeast(1)
-                    remaining.coerceAtLeast(0.0)
+                allHaveExplicit && explicitSum > 0.0 -> {
+                    val scale = if (netServiceBudget > 0.0) netServiceBudget / explicitSum else 1.0
+                    (explicitAmt ?: 0.0) * scale
                 }
+                explicitAmt != null -> explicitAmt
+                netServiceBudget > 0.0 -> netServiceBudget * (itemCount.toDouble() / totalUnitsWeight.toDouble())
                 else -> 0.0
             }
             val unitPriceAmount = if (lineTotalAmount > 0.0) lineTotalAmount / itemCount else 0.0
