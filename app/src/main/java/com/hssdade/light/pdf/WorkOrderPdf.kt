@@ -1,10 +1,14 @@
 package com.hssdade.light.pdf
 
+import android.content.ContentValues
 import android.content.Context
 import android.graphics.*
 import android.graphics.pdf.PdfDocument
 import android.net.Uri
+import android.os.Build
 import android.os.Environment
+import android.provider.MediaStore
+import androidx.core.content.FileProvider
 import java.io.File
 import java.io.FileOutputStream
 import java.text.NumberFormat
@@ -53,11 +57,82 @@ data class WorkOrderData(
     val grandTotal: Double get() = totalMaterials + totalLabor + taxAmount
 }
 
+data class GeneratedWorkOrderPdf(
+    val file: File,
+    val uri: Uri?,
+    val fileName: String,
+    val savedToDownloads: Boolean
+)
+
 object WorkOrderPdf {
 
     private val currency = NumberFormat.getCurrencyInstance(Locale.US)
 
-    fun generate(context: Context, data: WorkOrderData): File {
+    private fun loadCompanyLogo(context: Context, logoUri: String?): Bitmap? {
+        // 1. Check custom company logo saved in Settings (`company_logo.png`)
+        try {
+            val internalLogo = File(context.filesDir, "company_logo.png")
+            if (internalLogo.exists()) {
+                BitmapFactory.decodeFile(internalLogo.absolutePath)?.let { return it }
+            }
+        } catch (_: Exception) { }
+
+        // 2. Check explicit URI if provided
+        if (!logoUri.isNullOrBlank()) {
+            try {
+                context.contentResolver.openInputStream(Uri.parse(logoUri))?.use { stream ->
+                    BitmapFactory.decodeStream(stream)?.let { return it }
+                }
+            } catch (_: Exception) { }
+        }
+
+        // 3. Fallback to app icon resource (`R.drawable.apexbid_icon`)
+        return try {
+            val resId = context.resources.getIdentifier("apexbid_icon", "drawable", context.packageName)
+            if (resId != 0) BitmapFactory.decodeResource(context.resources, resId) else null
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun saveCopyToDownloads(context: Context, sourceFile: File, fileName: String): Uri? {
+        return try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val values = ContentValues().apply {
+                    put(MediaStore.Downloads.DISPLAY_NAME, fileName)
+                    put(MediaStore.Downloads.MIME_TYPE, "application/pdf")
+                    put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS)
+                    put(MediaStore.Downloads.IS_PENDING, 1)
+                }
+                val resolver = context.contentResolver
+                val itemUri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                if (itemUri != null) {
+                    resolver.openOutputStream(itemUri)?.use { out ->
+                        sourceFile.inputStream().use { it.copyTo(out) }
+                    }
+                    values.clear()
+                    values.put(MediaStore.Downloads.IS_PENDING, 0)
+                    resolver.update(itemUri, values, null, null)
+                }
+                itemUri
+            } else {
+                @Suppress("DEPRECATION")
+                val downloadsDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+                if (!downloadsDir.exists()) downloadsDir.mkdirs()
+                val destFile = File(downloadsDir, fileName)
+                sourceFile.inputStream().use { input ->
+                    FileOutputStream(destFile).use { output ->
+                        input.copyTo(output)
+                    }
+                }
+                FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", destFile)
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    fun generateWithDownload(context: Context, data: WorkOrderData): GeneratedWorkOrderPdf {
         val doc = PdfDocument()
         val pageInfo = PdfDocument.PageInfo.Builder(612, 792, 1).create() // US Letter 8.5x11 in @ 72dpi
         val page = doc.startPage(pageInfo)
@@ -88,7 +163,7 @@ object WorkOrderPdf {
         val titlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.BLACK
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-            textSize = 13f
+            textSize = 12.5f
         }
         val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.BLACK
@@ -115,31 +190,26 @@ object WorkOrderPdf {
         val headerH = 118f
 
         // Left: Company logo + details
+        val logoBmp = loadCompanyLogo(context, data.logoUri)
         var logoDrawn = false
-        if (!data.logoUri.isNullOrBlank()) {
-            try {
-                context.contentResolver.openInputStream(Uri.parse(data.logoUri))?.use { stream ->
-                    val bmp = BitmapFactory.decodeStream(stream)
-                    if (bmp != null) {
-                        val targetH = 38f
-                        val ratio = bmp.width.toFloat() / bmp.height.toFloat().coerceAtLeast(1f)
-                        val targetW = (targetH * ratio).coerceAtMost(leftHeaderW - 12f)
-                        val dst = RectF(margin + 4f, y + 2f, margin + 4f + targetW, y + 2f + targetH)
-                        c.drawBitmap(bmp, null, dst, null)
-                        logoDrawn = true
-                    }
-                }
-            } catch (_: Exception) { }
+        if (logoBmp != null) {
+            val targetH = 42f
+            val ratio = logoBmp.width.toFloat() / logoBmp.height.toFloat().coerceAtLeast(1f)
+            val targetW = (targetH * ratio).coerceAtMost(leftHeaderW - 14f)
+            val dst = RectF(margin + 4f, y + 2f, margin + 4f + targetW, y + 2f + targetH)
+            c.drawBitmap(logoBmp, null, dst, null)
+            logoDrawn = true
         }
-        val compStartY = if (logoDrawn) y + 50f else y + 16f
+        val compStartY = if (logoDrawn) y + 56f else y + 16f
         c.drawText(data.companyName.uppercase(), margin + 4f, compStartY, titlePaint)
         c.drawText(data.companySubtitle, margin + 4f, compStartY + 13f, boldPaint)
         c.drawText(data.companyTagline, margin + 4f, compStartY + 24f, smallPaint)
         if (data.companyAddress.isNotBlank()) {
-            c.drawText(data.companyAddress, margin + 4f, compStartY + 36f, smallPaint)
+            c.drawText(data.companyAddress, margin + 4f, compStartY + 35f, smallPaint)
         }
         if (data.companyPhone.isNotBlank()) {
-            c.drawText(data.companyPhone, margin + 4f, compStartY + 47f, smallBoldPaint)
+            val phoneY = if (data.companyAddress.isNotBlank()) compStartY + 46f else compStartY + 36f
+            c.drawText(data.companyPhone, margin + 4f, phoneY, smallBoldPaint)
         }
 
         // Right: Document type checkboxes + Client/Job info box
@@ -225,7 +295,6 @@ object WorkOrderPdf {
         val techColW = rightColW * 0.44f
         val hrsColW = rightColW * 0.16f
         val rateColW = rightColW * 0.20f
-        val amtColW = rightColW - techColW - hrsColW - rateColW
 
         val xTech = rightColX
         val xHrs = xTech + techColW
@@ -286,7 +355,6 @@ object WorkOrderPdf {
         val totalsW = 165f
         val legalW = contentW - totalsW - 8f
 
-        // Left: Terms & legal clause
         c.drawText(data.termsLabel.uppercase(), margin + 28f, y + 14f, titlePaint)
         val legal1 = "ALL PAST DUE INVOICES ARE SUBJECT TO A 1 ½% PER MONTH FINANCE"
         val legal2 = "CHARGE. (18% PER ANNUM)."
@@ -352,13 +420,30 @@ object WorkOrderPdf {
 
         doc.finishPage(page)
 
-        val outDir = context.getExternalFilesDir(Environment.DIRECTORY_DOCUMENTS) ?: context.filesDir
-        if (!outDir.exists()) outDir.mkdirs()
-        val safeClient = data.clientName.replace(Regex("[^a-zA-Z0-9_-]"), "_").ifBlank { "WorkOrder" }
-        val file = File(outDir, "WorkOrder_${safeClient}_${System.currentTimeMillis()}.pdf")
-        FileOutputStream(file).use { out -> doc.writeTo(out) }
+        val safeClient = data.clientName.replace(Regex("[^a-zA-Z0-9_-]"), "_").take(24).ifBlank { "Client" }
+        val prefix = data.docType.replace(" ", "_")
+        val fileName = "WorkOrder_${prefix}_${safeClient}_${System.currentTimeMillis()}.pdf"
+        val cacheFile = File(context.cacheDir, fileName)
+        FileOutputStream(cacheFile).use { out -> doc.writeTo(out) }
         doc.close()
-        return file
+
+        val downloadsUri = saveCopyToDownloads(context, cacheFile, fileName)
+        val providerUri = try {
+            FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", cacheFile)
+        } catch (_: Exception) {
+            downloadsUri
+        }
+
+        return GeneratedWorkOrderPdf(
+            file = cacheFile,
+            uri = providerUri ?: downloadsUri,
+            fileName = fileName,
+            savedToDownloads = downloadsUri != null
+        )
+    }
+
+    fun generate(context: Context, data: WorkOrderData): File {
+        return generateWithDownload(context, data).file
     }
 
     private fun drawCheckbox(
