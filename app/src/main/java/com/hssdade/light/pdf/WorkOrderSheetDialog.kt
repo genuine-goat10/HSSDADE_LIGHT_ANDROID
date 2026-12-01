@@ -31,9 +31,13 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.OffsetMapping
+import androidx.compose.ui.text.input.TransformedText
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
@@ -42,6 +46,55 @@ import java.text.NumberFormat
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+
+private fun formatWorkOrderPhone(digitsRaw: String): String {
+    val d = digitsRaw.filter { it.isDigit() }.let {
+        if (it.length == 11 && it.startsWith("1")) it.drop(1) else it
+    }.take(10)
+    return when {
+        d.isEmpty() -> ""
+        d.length <= 3 -> "($d"
+        d.length <= 6 -> "(${d.substring(0, 3)}) ${d.substring(3)}"
+        else -> "(${d.substring(0, 3)}) ${d.substring(3, 6)}-${d.substring(6)}"
+    }
+}
+
+private class WorkOrderPhoneTransformation : VisualTransformation {
+    override fun filter(text: AnnotatedString): TransformedText {
+        val digits = text.text.filter { it.isDigit() }.take(10)
+        val formatted = buildString {
+            for (i in digits.indices) {
+                if (i == 0) append('(')
+                if (i == 3) append(") ")
+                if (i == 6) append('-')
+                append(digits[i])
+            }
+        }
+        val offsetTranslator = object : OffsetMapping {
+            override fun originalToTransformed(offset: Int): Int {
+                val cleanOffset = offset.coerceIn(0, digits.length)
+                return when {
+                    digits.isEmpty() -> 0
+                    cleanOffset <= 3 -> cleanOffset + 1
+                    cleanOffset <= 6 -> cleanOffset + 3
+                    else -> cleanOffset + 4
+                }
+            }
+
+            override fun transformedToOriginal(offset: Int): Int {
+                return when {
+                    offset <= 1 -> 0
+                    offset <= 4 -> (offset - 1).coerceAtMost(digits.length)
+                    offset <= 6 -> 3.coerceAtMost(digits.length)
+                    offset <= 9 -> (offset - 3).coerceAtMost(digits.length)
+                    offset <= 10 -> 6.coerceAtMost(digits.length)
+                    else -> (offset - 4).coerceAtMost(digits.length)
+                }
+            }
+        }
+        return TransformedText(AnnotatedString(formatted), offsetTranslator)
+    }
+}
 
 @Composable
 fun WorkOrderSheetDialog(
@@ -159,7 +212,7 @@ fun WorkOrderSheetDialog(
                 clientName = clientName.trim(),
                 jobAddress = jobAddress.trim(),
                 billingAddress = billingAddress.trim(),
-                phone = phone.trim(),
+                phone = formatWorkOrderPhone(phone).ifBlank { phone.trim() },
                 descriptionLines = finalDesc,
                 techLines = techList.toList(),
                 materialLines = matList.toList(),
@@ -304,8 +357,14 @@ fun WorkOrderSheetDialog(
                                 )
                                 OutlinedTextField(
                                     value = phone,
-                                    onValueChange = { phone = it },
-                                    label = { Text("PHONE") },
+                                    onValueChange = { input ->
+                                        val digits = input.filter { c -> c.isDigit() }.let {
+                                            if (it.length == 11 && it.startsWith("1")) it.drop(1) else it
+                                        }.take(10)
+                                        phone = digits
+                                    },
+                                    label = { Text("PHONE (XXX) XXX-XXXX") },
+                                    visualTransformation = WorkOrderPhoneTransformation(),
                                     modifier = Modifier.weight(1.3f),
                                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
                                     singleLine = true
