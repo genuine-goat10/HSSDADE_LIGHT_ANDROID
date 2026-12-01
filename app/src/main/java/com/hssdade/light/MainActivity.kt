@@ -2,6 +2,7 @@ package com.hssdade.light
 
 import android.Manifest
 import android.app.Activity
+import android.app.PendingIntent
 import android.annotation.SuppressLint
 import android.app.DatePickerDialog
 import android.app.TimePickerDialog
@@ -554,6 +555,21 @@ fun ApexBidApp(
 
     var settings by remember { mutableStateOf(EstimateSettings.load(context)) }
     val lang = settings.languageCode
+    var remindersEnabled by remember { mutableStateOf(AppointmentReminderManager.isEnabled(context)) }
+    var reminderMinutesBefore by remember { mutableStateOf(AppointmentReminderManager.getMinutesBefore(context)) }
+
+    val notifPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { }
+
+    LaunchedEffect(Unit) {
+        AppointmentReminderManager.ensureChannel(context, lang)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
     val useDarkTheme = isDarkThemeActive(settings.themeMode)
     val view = LocalView.current
     if (!view.isInEditMode) {
@@ -582,6 +598,16 @@ fun ApexBidApp(
     val quotes by db.quoteDao().observeAll().collectAsStateWithLifecycle(emptyList())
     val appointments by db.appointmentDao().observeAll().collectAsStateWithLifecycle(emptyList())
     val scope = rememberCoroutineScope()
+
+    LaunchedEffect(appointments, remindersEnabled, reminderMinutesBefore, lang) {
+        AppointmentReminderManager.scheduleTodayAppointments(
+            context = context,
+            appointments = appointments,
+            enabled = remindersEnabled,
+            minutesBefore = reminderMinutesBefore,
+            lang = lang
+        )
+    }
 
     val navItems = listOf(
         Triple(tr(lang, "Home", "Inicio"), Icons.Filled.Home, 0),
@@ -902,6 +928,21 @@ fun ApexBidApp(
                     )
                     7 -> SettingsScreen(
                         settings = settings,
+                        remindersEnabled = remindersEnabled,
+                        reminderMinutesBefore = reminderMinutesBefore,
+                        onReminderConfigChange = { enabled, mins ->
+                            val cleanMins = mins.coerceIn(1, 240)
+                            remindersEnabled = enabled
+                            reminderMinutesBefore = cleanMins
+                            AppointmentReminderManager.saveConfig(context, enabled, cleanMins)
+                            AppointmentReminderManager.scheduleTodayAppointments(
+                                context = context,
+                                appointments = appointments,
+                                enabled = enabled,
+                                minutesBefore = cleanMins,
+                                lang = lang
+                            )
+                        },
                         onSave = { updated ->
                             settings = updated
                             updated.save(context)
@@ -7480,10 +7521,15 @@ fun ToolsScreen(
 @Composable
 fun SettingsScreen(
     settings: EstimateSettings,
+    remindersEnabled: Boolean = true,
+    reminderMinutesBefore: Int = 10,
+    onReminderConfigChange: (Boolean, Int) -> Unit = { _, _ -> },
     onSave: (EstimateSettings) -> Unit,
     onExportBackup: (Uri) -> Unit,
     onImportBackup: (Uri) -> Unit
 ) {
+    var remEnabledLocal by remember(remindersEnabled) { mutableStateOf(remindersEnabled) }
+    var remMinutesText by remember(reminderMinutesBefore) { mutableStateOf(reminderMinutesBefore.toString()) }
     val context = LocalContext.current
     var electrician by remember(settings) { mutableStateOf(settings.electricianHourly.toString()) }
     var helper by remember(settings) { mutableStateOf(settings.helperHourly.toString()) }
@@ -7501,6 +7547,7 @@ fun SettingsScreen(
     var permissionCheckTrigger by remember { mutableStateOf(0) }
 
     val lang = selectedLang
+    val notifPermLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
 
     val permissionsLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
@@ -7589,6 +7636,99 @@ fun SettingsScreen(
             .verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(9.dp)
     ) {
+            // Today's Appointment Reminders (10 min default or custom minutes)
+            Card(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Icon(Icons.Filled.NotificationsActive, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                            Text(
+                                tr(lang, "Today's Appointment Reminders", "Recordatorios de Citas del Día"),
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        Switch(
+                            checked = remEnabledLocal,
+                            onCheckedChange = { checked ->
+                                remEnabledLocal = checked
+                                if (checked && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                                    ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+                                ) {
+                                    notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                }
+                                val minsVal = (remMinutesText.toIntOrNull() ?: reminderMinutesBefore).coerceIn(1, 240)
+                                onReminderConfigChange(checked, minsVal)
+                            }
+                        )
+                    }
+
+                    Text(
+                        tr(
+                            lang,
+                            "Notify today's scheduled visits in advance (default 10 min, or enter any minutes from 1 to 240).",
+                            "Notifica las citas programadas hoy con antelación (10 min por defecto, o escribe cualquier valor de 1 a 240 min)."
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        listOf(5, 10, 15, 20, 30, 60).forEach { presetMin ->
+                            FilterChip(
+                                selected = (remMinutesText.toIntOrNull() ?: reminderMinutesBefore) == presetMin,
+                                onClick = {
+                                    remMinutesText = presetMin.toString()
+                                    onReminderConfigChange(remEnabledLocal, presetMin)
+                                    Toast.makeText(
+                                        context,
+                                        tr(lang, "Reminder set: $presetMin min before", "Aviso configurado: $presetMin min antes"),
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                },
+                                label = { Text("$presetMin min", style = MaterialTheme.typography.labelSmall) }
+                            )
+                        }
+                    }
+
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        OutlinedTextField(
+                            value = remMinutesText,
+                            onValueChange = { raw ->
+                                remMinutesText = raw.filter { c -> c.isDigit() }.take(3)
+                            },
+                            label = { Text(tr(lang, "Advance minutes (e.g. 10)", "Minutos antes (ej. 10)")) },
+                            modifier = Modifier.weight(1f),
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            singleLine = true
+                        )
+                        Button(
+                            onClick = {
+                                val parsedMins = (remMinutesText.toIntOrNull() ?: 10).coerceIn(1, 240)
+                                remMinutesText = parsedMins.toString()
+                                onReminderConfigChange(remEnabledLocal, parsedMins)
+                                Toast.makeText(
+                                    context,
+                                    tr(lang, "Saved: $parsedMins min advance notice", "Guardado: aviso $parsedMins min antes"),
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            }
+                        ) {
+                            Text(tr(lang, "Apply", "Aplicar"))
+                        }
+                    }
+                }
+            }
+
         Text(tr(lang, "Display & Contrast Theme", "Apariencia y Contraste"), style = MaterialTheme.typography.titleLarge)
         Card(Modifier.fillMaxWidth()) {
             Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
