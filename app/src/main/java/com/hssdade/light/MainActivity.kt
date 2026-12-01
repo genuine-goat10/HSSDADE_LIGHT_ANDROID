@@ -1239,8 +1239,7 @@ fun ToolsWorkOrderTabContent(
                     Button(
                         onClick = {
                             val chunks = rawFieldDesc
-                                .split(";", "
-")
+                                .split(";", "\\n")
                                 .map { it.trim() }
                                 .filter { it.isNotEmpty() }
                             assistedDescLines = if (chunks.isNotEmpty()) {
