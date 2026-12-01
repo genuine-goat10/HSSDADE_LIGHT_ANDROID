@@ -293,7 +293,6 @@ object QuotePdf {
         canvas.drawText(amtHdr, pageWidth - marginX - 8f - tblHdrText.measureText(amtHdr), y + 15f, tblHdrText)
         y += 32f
 
-        // Extract per-line totals if serialized in observations (`[LineItems: id=count:hrs:mat:adj:fLine|...]`)
         val parsedLineTotals: List<Double> = Regex("""\[LineItems:\s*([^\]]+)\]""")
             .find(q.observations)
             ?.groupValues?.get(1)
@@ -332,7 +331,6 @@ object QuotePdf {
                 ?: innerQtyMatch?.groupValues?.get(1)?.toIntOrNull()
                 ?: 1).coerceAtLeast(1)
             val pureName: String = innerQtyMatch?.groupValues?.get(2)?.trim() ?: cleanName
-
             val displayItemName: String = if (itemCount > 1) "(x$itemCount) $pureName" else pureName
 
             val lineTotalAmount: Double = rawLineAmounts.getOrElse(idx) { netServiceBudget / partCount.toDouble() }
