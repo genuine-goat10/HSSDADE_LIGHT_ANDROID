@@ -1518,7 +1518,7 @@ fun SettingsTabContent(
                 Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("Valores por Defecto y Tarifas", fontWeight = FontWeight.Bold)
                     Text(
-                        "El servicio "Labor por hora" toma por defecto la tarifa por hora configurada aquí (${currency.format(settings.defaultHourlyRate)}/h) y permite editarla o ajustar horas/cantidad.",
+                        "El servicio \"Labor por hora\" toma por defecto la tarifa por hora configurada aquí (${currency.format(settings.defaultHourlyRate)}/h) y permite editarla o ajustar horas/cantidad.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
