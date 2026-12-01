@@ -212,9 +212,13 @@ fun extractLineItemsMapFromObservations(observations: String): Map<Int, List<Dou
 
 fun stripFinancialTags(observations: String): String {
     return observations
-        .replace(Regex("""\s*·?\s*\[Extra Materials:\s*\$[0-9,.]+\]"""), "")
-        .replace(Regex("""\s*·?\s*\[Tax/Permits:\s*\$[0-9,.]+\]"""), "")
-        .replace(Regex("""\s*·?\s*\[LineItems:\s*[^\]]+\]"""), "")
+        .replace(Regex("""\[Extra Materials:[^\]]*\]""", RegexOption.DOT_MATCHES_ALL), "")
+        .replace(Regex("""\[Tax/Permits:[^\]]*\]""", RegexOption.DOT_MATCHES_ALL), "")
+        .replace(Regex("""\[LineItems:[^\]]*\]""", RegexOption.DOT_MATCHES_ALL), "")
+        .replace(Regex("""(?:\s*·\s*){2,}"""), " · ")
+        .trim()
+        .removePrefix("·")
+        .removeSuffix("·")
         .trim()
 }
 
@@ -832,12 +836,13 @@ fun ApexBidApp(
                             try {
                                 val generated = QuotePdf.create(
                                     context = context,
-                                    quote = q,
+                                    quote = q.copy(observations = stripFinancialTags(q.observations)),
                                     companyLicense = settings.companyLicense,
                                     companyPhone = settings.companyPhone,
                                     brandName = settings.brandName,
                                     languageCode = lang,
-                                    taxOrPermitAmount = extractTaxOrPermitsFromObservations(q.observations)
+                                    taxOrPermitAmount = extractTaxOrPermitsFromObservations(q.observations),
+                                    paymentScheduleText = ProPlanManager.buildPaymentScheduleText(context, lang)
                                 )
                                 Toast.makeText(context, "PDF: ${generated.fileName}", Toast.LENGTH_SHORT).show()
                                 when (mode) {
@@ -863,12 +868,13 @@ fun ApexBidApp(
                             try {
                                 val generated = QuotePdf.create(
                                     context = context,
-                                    quote = q,
+                                    quote = q.copy(observations = stripFinancialTags(q.observations)),
                                     companyLicense = settings.companyLicense,
                                     companyPhone = settings.companyPhone,
                                     brandName = settings.brandName,
                                     languageCode = lang,
-                                    taxOrPermitAmount = extractTaxOrPermitsFromObservations(q.observations)
+                                    taxOrPermitAmount = extractTaxOrPermitsFromObservations(q.observations),
+                                    paymentScheduleText = ProPlanManager.buildPaymentScheduleText(context, lang)
                                 )
                                 Toast.makeText(context, "PDF: ${generated.fileName}", Toast.LENGTH_SHORT).show()
                                 when (mode) {
@@ -5950,18 +5956,22 @@ object ProPlanManager {
                 "Payment schedule: 50% deposit / 50% upon completion. Change orders require written approval."
             ) ?: ""
 
+    fun formatDefaultFooter(lang: String, dep: Int, mid: Int, fin: Int): String {
+        return if (lang == "es") {
+            if (mid > 0) "Forma de pago: $dep% anticipo / $mid% avance / $fin% al finalizar."
+            else "Forma de pago: $dep% anticipo / $fin% al finalizar."
+        } else {
+            if (mid > 0) "Payment schedule: $dep% deposit / $mid% progress / $fin% upon completion."
+            else "Payment schedule: $dep% deposit / $fin% upon completion."
+        }
+    }
+
     fun buildPaymentScheduleText(context: Context, lang: String): String {
         val dep = getDepositPercent(context)
         val mid = getMidPercent(context)
         val fin = getFinalPercent(context)
         val customFooter = if (lang == "es") getFooterEs(context).trim() else getFooterEn(context).trim()
-        val pctSummary = if (mid > 0) {
-            if (lang == "es") "Pagos: $dep% anticipo · $mid% avance · $fin% entrega"
-            else "Payments: $dep% deposit · $mid% progress · $fin% completion"
-        } else {
-            if (lang == "es") "Pagos: $dep% anticipo · $fin% contra entrega"
-            else "Payments: $dep% deposit · $fin% upon completion"
-        }
+        val pctSummary = formatDefaultFooter(lang, dep, mid, fin)
         return if (customFooter.isNotBlank()) customFooter else pctSummary
     }
 
@@ -7989,9 +7999,24 @@ fun SettingsScreen(
         Card(Modifier.fillMaxWidth()) {
             Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    fun syncFooterFromPercentages(dStr: String, mStr: String, fStr: String) {
+                        val dVal = (dStr.toIntOrNull() ?: 0).coerceIn(0, 100)
+                        val mVal = (mStr.toIntOrNull() ?: 0).coerceIn(0, 100)
+                        val fVal = (fStr.toIntOrNull() ?: 0).coerceIn(0, 100)
+                        if (footerEsInput.isBlank() || footerEsInput.startsWith("Forma de pago:")) {
+                            footerEsInput = ProPlanManager.formatDefaultFooter("es", dVal, mVal, fVal)
+                        }
+                        if (footerEnInput.isBlank() || footerEnInput.startsWith("Payment schedule:")) {
+                            footerEnInput = ProPlanManager.formatDefaultFooter("en", dVal, mVal, fVal)
+                        }
+                    }
                     OutlinedTextField(
                         value = depositPctStr,
-                        onValueChange = { depositPctStr = it.filter { ch -> ch.isDigit() }.take(3) },
+                        onValueChange = {
+                            val clean = it.filter { ch -> ch.isDigit() }.take(3)
+                            depositPctStr = clean
+                            syncFooterFromPercentages(clean, midPctStr, finalPctStr)
+                        },
                         label = { Text(tr(lang, "Deposit %", "Anticipo %")) },
                         modifier = Modifier.weight(1f),
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
@@ -7999,7 +8024,11 @@ fun SettingsScreen(
                     )
                     OutlinedTextField(
                         value = midPctStr,
-                        onValueChange = { midPctStr = it.filter { ch -> ch.isDigit() }.take(3) },
+                        onValueChange = {
+                            val clean = it.filter { ch -> ch.isDigit() }.take(3)
+                            midPctStr = clean
+                            syncFooterFromPercentages(depositPctStr, clean, finalPctStr)
+                        },
                         label = { Text(tr(lang, "Progress %", "Avance %")) },
                         modifier = Modifier.weight(1f),
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
@@ -8007,7 +8036,11 @@ fun SettingsScreen(
                     )
                     OutlinedTextField(
                         value = finalPctStr,
-                        onValueChange = { finalPctStr = it.filter { ch -> ch.isDigit() }.take(3) },
+                        onValueChange = {
+                            val clean = it.filter { ch -> ch.isDigit() }.take(3)
+                            finalPctStr = clean
+                            syncFooterFromPercentages(depositPctStr, midPctStr, clean)
+                        },
                         label = { Text(tr(lang, "Final %", "Final %")) },
                         modifier = Modifier.weight(1f),
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
