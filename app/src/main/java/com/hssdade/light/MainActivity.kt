@@ -87,6 +87,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.hssdade.light.data.*
 import com.hssdade.light.pdf.BusinessReportPdf
 import com.hssdade.light.pdf.QuotePdf
+import com.hssdade.light.pdf.WorkOrderSheetDialog
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -5963,6 +5964,20 @@ fun ToolsScreen(
     val clipboard = LocalClipboardManager.current
     var proPreviewUnlocked by remember { mutableStateOf(ProPlanManager.isProActive(context)) }
     var showConduitDialog by remember { mutableStateOf(false) }
+    var showWorkOrderDialog by remember { mutableStateOf(false) }
+
+    if (showWorkOrderDialog) {
+        WorkOrderSheetDialog(
+            lang = lang,
+            brandName = settings.brandName,
+            companyLicense = settings.companyLicense,
+            companyPhone = settings.companyPhone,
+            companyAddress = settings.defaultStartAddress,
+            defaultHourlyRate = settings.hourlyOperatingCost,
+            defaultHelperRate = settings.helperHourly,
+            onDismiss = { showWorkOrderDialog = false }
+        )
+    }
 
     // Commercial / Custom PDF Template state (Pro Feature #1)
     var selectedTemplateId by remember { mutableStateOf(ProPlanManager.getTemplateId(context)) }
@@ -6080,10 +6095,62 @@ fun ToolsScreen(
     val fieldToolsCol: @Composable () -> Unit = {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text(
-                tr(lang, "Field Calculators (NEC)", "Calculadoras de Campo (NEC)"),
+                tr(lang, "Field Documents & Calculators (NEC)", "Documentos de Campo y Calculadoras (NEC)"),
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold
             )
+
+            // Tool 0: Work Order / Time & Material Sheet PDF
+            Card(
+                Modifier.fillMaxWidth(),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f))
+            ) {
+                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Icon(Icons.Filled.ReceiptLong, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                            Text(
+                                tr(lang, "Work Order / Time & Material", "Orden de Trabajo / Tiempo y Materiales"),
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        Surface(
+                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
+                            shape = RoundedCornerShape(6.dp)
+                        ) {
+                            Text(
+                                text = "PDF / T&M",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
+                    Text(
+                        tr(
+                            lang,
+                            "Generate project work orders (Invoice, Proposal, Contract, Change Order) with assisted work description, labor by technician, materials, terms & signature.",
+                            "Genera órdenes de trabajo por proyecto (Invoice, Proposal, Contract, Change Order) con descripción asistida, mano de obra por técnico, materiales, términos y firma."
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Button(
+                        onClick = { showWorkOrderDialog = true },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.Filled.PictureAsPdf, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(tr(lang, "Create Work Order (T&M)", "Crear Orden de Trabajo (T&M)"))
+                    }
+                }
+            }
 
             // Tool 1: Conduit Fill & Max Wires
             Card(Modifier.fillMaxWidth()) {
