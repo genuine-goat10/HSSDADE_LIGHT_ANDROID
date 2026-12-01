@@ -836,7 +836,7 @@ fun ApexBidApp(
                             try {
                                 val generated = QuotePdf.create(
                                     context = context,
-                                    quote = q.copy(observations = stripFinancialTags(q.observations)),
+                                    quote = q.copy(observations = q.observations.replace(Regex("""\[(?:Extra Materials|Tax/Permits):[^\]]*\]""", RegexOption.DOT_MATCHES_ALL), "")),
                                     companyLicense = settings.companyLicense,
                                     companyPhone = settings.companyPhone,
                                     brandName = settings.brandName,
@@ -867,7 +867,7 @@ fun ApexBidApp(
                             try {
                                 val generated = QuotePdf.create(
                                     context = context,
-                                    quote = q.copy(observations = stripFinancialTags(q.observations)),
+                                    quote = q.copy(observations = q.observations.replace(Regex("""\[(?:Extra Materials|Tax/Permits):[^\]]*\]""", RegexOption.DOT_MATCHES_ALL), "")),
                                     companyLicense = settings.companyLicense,
                                     companyPhone = settings.companyPhone,
                                     brandName = settings.brandName,
