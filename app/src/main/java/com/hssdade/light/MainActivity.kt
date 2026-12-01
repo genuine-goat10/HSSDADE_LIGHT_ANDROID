@@ -1455,6 +1455,35 @@ private fun getCurrentDeviceLatLng(context: Context): Pair<Double, Double>? {
     }
 }
 
+private fun normalizeAddressForMaps(raw: String): String {
+    var cleaned = raw.trim().replace(Regex("""\s+"""), " ")
+    if (cleaned.isEmpty()) return ""
+    // Fix common ordinal typos like "31sr" -> "31st", "22nd" ok, "13st" -> "13th"
+    cleaned = cleaned.replace(Regex("""(?i)\b(\d+)(?:sr|st|nd|rd)\b""")) { match ->
+        val numStr = match.groupValues[1]
+        val num = numStr.toIntOrNull() ?: 0
+        val mod100 = num % 100
+        val suffix = if (mod100 in 11..13) {
+            "th"
+        } else {
+            when (num % 10) {
+                1 -> "st"
+                2 -> "nd"
+                3 -> "rd"
+                else -> "th"
+            }
+        }
+        "$numStr$suffix"
+    }
+    val lower = cleaned.lowercase(Locale.US)
+    val mentionsSoFla = listOf("miami", "hialeah", "homestead", "doral", "kendall", "miami lakes", "miami beach", "coral gables")
+        .any { lower.contains(it) }
+    if (mentionsSoFla && !Regex("""(?i)\bfl(?:orida)?\b""").containsMatchIn(cleaned)) {
+        cleaned = "$cleaned, FL"
+    }
+    return cleaned
+}
+
 @Suppress("DEPRECATION")
 private suspend fun optimizeAppointmentsRoute(
     context: Context,
@@ -1465,17 +1494,19 @@ private suspend fun optimizeAppointmentsRoute(
     val withAddress = dayAppointments.filter { it.clientAddress.isNotBlank() }
     if (withAddress.isEmpty()) return@withContext emptyList()
 
-    val geocoder = if (Geocoder.isPresent()) Geocoder(context, Locale.getDefault()) else null
+    val geocoder = if (Geocoder.isPresent()) Geocoder(context, Locale.US) else null
 
     fun geocodeAddress(addr: String): Pair<Double, Double>? {
         if (geocoder == null || addr.isBlank()) return null
-        return try {
-            val list = geocoder.getFromLocationName(addr, 1)
-            val first = list?.firstOrNull()
-            if (first != null) first.latitude to first.longitude else null
-        } catch (_: Exception) {
-            null
+        val candidates = listOf(normalizeAddressForMaps(addr), addr.trim()).distinct()
+        for (queryAddr in candidates) {
+            try {
+                val list = geocoder.getFromLocationName(queryAddr, 1)
+                val first = list?.firstOrNull()
+                if (first != null) return first.latitude to first.longitude
+            } catch (_: Exception) { }
         }
+        return null
     }
 
     val startCoords: Pair<Double, Double>? = if (useCurrentGps) {
@@ -1530,7 +1561,9 @@ private fun launchMultiStopGoogleMapsRoute(
         return
     }
 
-    val addresses = orderedStops.map { it.clientAddress.trim() }.filter { it.isNotEmpty() }
+    val addresses = orderedStops
+        .map { normalizeAddressForMaps(it.clientAddress) }
+        .filter { it.isNotEmpty() }
     if (addresses.isEmpty()) return
 
     val destination = Uri.encode(addresses.last())
@@ -1543,7 +1576,8 @@ private fun launchMultiStopGoogleMapsRoute(
     val url = buildString {
         append("https://www.google.com/maps/dir/?api=1")
         if (!useCurrentGps && customOriginAddress.isNotBlank()) {
-            append("&origin=${Uri.encode(customOriginAddress.trim())}")
+            val originNorm = normalizeAddressForMaps(customOriginAddress)
+            append("&origin=${Uri.encode(originNorm)}")
         }
         append("&destination=$destination")
         if (waypoints.isNotEmpty()) {
