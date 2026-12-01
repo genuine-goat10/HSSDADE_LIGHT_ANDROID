@@ -16,11 +16,6 @@ import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
 import androidx.core.content.FileProvider
-import com.hssdade.light.ProPlanManager
-import com.hssdade.light.data.QuoteEntity
-import com.hssdade.light.extractExtraMaterialsFromObservations
-import com.hssdade.light.extractLineItemsMapFromObservations
-import com.hssdade.light.stripFinancialTags
 import java.io.File
 import java.io.FileOutputStream
 import java.text.NumberFormat
@@ -28,17 +23,35 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
+data class PdfQuoteInput(
+    val id: Int = 1,
+    val clientName: String = "",
+    val clientPhone: String = "",
+    val clientEmail: String = "",
+    val clientAddress: String = "",
+    val serviceName: String = "",
+    val descriptionEs: String = "",
+    val descriptionEn: String = "",
+    val observations: String = "",
+    val photoUris: String = "",
+    val signatureData: String = "",
+    val total: Double = 0.0,
+    val status: String = "Cotizada",
+    val createdAt: Long = System.currentTimeMillis()
+)
+
 object QuotePdf {
     data class GeneratedPdf(val fileName: String, val uri: Uri?)
 
     fun create(
         context: Context,
-        quote: QuoteEntity,
+        quote: PdfQuoteInput,
         companyLicense: String = "",
         companyPhone: String = "",
         brandName: String = "ApexBid",
         languageCode: String = "en",
-        taxOrPermitAmount: Double = 0.0
+        taxOrPermitAmount: Double = 0.0,
+        paymentScheduleText: String = ""
     ): GeneratedPdf {
         val doc = PdfDocument()
         val pageWidth = 612
@@ -101,12 +114,18 @@ object QuotePdf {
         var page = doc.startPage(pageInfo)
         var canvas = page.canvas
 
+        val defaultFooter = if (isEs) {
+            "Términos: Pago según acuerdo del proyecto. Cumplimiento con códigos eléctricos aplicables."
+        } else {
+            "Terms: Payment per project agreement. Work performed in accordance with applicable electrical codes."
+        }
+        val footerText = paymentScheduleText.ifBlank { defaultFooter }
+
         fun drawFooterOnPage(c: Canvas, pNum: Int) {
             val footerY = pageHeight - 36f
             val linePaint = Paint().apply { color = borderColor; strokeWidth = 1f }
             c.drawLine(marginX, footerY - 10f, pageWidth - marginX, footerY - 10f, linePaint)
-            val paymentFooter = ProPlanManager.buildPaymentScheduleText(context, languageCode)
-            val footerLines = wrapText(paymentFooter, mutedPaint, contentWidth - 65f)
+            val footerLines = wrapText(footerText, mutedPaint, contentWidth - 65f)
             var fy = footerY + 2f
             footerLines.take(2).forEach { fl ->
                 c.drawText(fl, marginX, fy, mutedPaint)
@@ -145,8 +164,7 @@ object QuotePdf {
         var textStartX = marginX
         val logoFile = File(context.filesDir, "company_logo.png")
         val logoBmp: Bitmap? = try {
-            if (logoFile.exists()) BitmapFactory.decodeFile(logoFile.absolutePath)
-            else BitmapFactory.decodeResource(context.resources, com.hssdade.light.R.drawable.apexbid_icon)
+            if (logoFile.exists()) BitmapFactory.decodeFile(logoFile.absolutePath) else null
         } catch (_: Exception) {
             null
         }
@@ -220,17 +238,11 @@ object QuotePdf {
         canvas.drawText(amtHdr, pageWidth - marginX - 8f - tblHdrText.measureText(amtHdr), y + 15f, tblHdrText)
         y += 32f
 
-        val lineItemsMap = extractLineItemsMapFromObservations(quote.observations)
-        val serviceParts = quote.serviceName.split(" / ").filter { it.isNotBlank() }
-        val extraMat = extractExtraMaterialsFromObservations(quote.observations)
-        val netServiceBudget = (quote.total - extraMat - taxOrPermitAmount).coerceAtLeast(0.0)
-        val mappedValues: List<List<Double>> = lineItemsMap.values.toList()
-        val mappedSum: Double = mappedValues.sumOf { row ->
-            val v = row.getOrNull(4)
-            v ?: 0.0
-        }
+        val serviceParts: List<String> = quote.serviceName.split(" / ").filter { it.isNotBlank() }
+        val netServiceBudget: Double = (quote.total - taxOrPermitAmount).coerceAtLeast(0.0)
+        val partCount: Int = serviceParts.size.coerceAtLeast(1)
 
-        serviceParts.forEachIndexed { idx, rawPart ->
+        serviceParts.forEach { rawPart ->
             val rawTrimmed = rawPart.trim()
             val qtyMatch = Regex("""^\(x(\d+)\)\s*(.+)$""").find(rawTrimmed)
             val itemCount: Int = (qtyMatch?.groupValues?.get(1)?.toIntOrNull() ?: 1).coerceAtLeast(1)
@@ -241,24 +253,8 @@ object QuotePdf {
             }.removePrefix("• ").trim()
             val displayItemName: String = if (itemCount > 1 && !cleanName.startsWith("(x")) "(x$itemCount) $cleanName" else cleanName
 
-            val mappedEntry: List<Double>? = mappedValues.getOrNull(idx)
-            val mappedAmount: Double? = mappedEntry?.getOrNull(4)
-            val unmappedCount: Int = (serviceParts.size - mappedValues.size).coerceAtLeast(1)
-
-            val lineTotalAmount: Double = when {
-                mappedAmount != null && mappedAmount > 0.0 -> mappedAmount
-                serviceParts.size == 1 -> netServiceBudget
-                mappedSum > 0.0 && mappedSum < netServiceBudget -> {
-                    val remaining: Double = (netServiceBudget - mappedSum) / unmappedCount.toDouble()
-                    if (remaining > 0.0) remaining else 0.0
-                }
-                else -> 0.0
-            }
-            val unitPriceAmount: Double = if (lineTotalAmount > 0.0 && itemCount > 0) {
-                lineTotalAmount / itemCount.toDouble()
-            } else {
-                0.0
-            }
+            val lineTotalAmount: Double = netServiceBudget / partCount.toDouble()
+            val unitPriceAmount: Double = if (lineTotalAmount > 0.0) lineTotalAmount / itemCount.toDouble() else 0.0
 
             val wrapped = wrapText("• $displayItemName", bodyPaint, contentWidth - 155f)
             val neededH = wrapped.size * 14f + 6f
@@ -280,18 +276,11 @@ object QuotePdf {
         }
 
         // Totals Block
-        val totalsHeight = 46f + (if (extraMat > 0.0) 16f else 0f) + (if (taxOrPermitAmount > 0.0) 16f else 0f)
+        val totalsHeight = 46f + (if (taxOrPermitAmount > 0.0) 16f else 0f)
         if (y + totalsHeight > bottomLimit) {
             y = startNewPage()
         }
         y += 4f
-        if (extraMat > 0.0) {
-            val lbl = if (isEs) "Materiales adicionales:" else "Extra materials:"
-            val valStr = money.format(extraMat)
-            canvas.drawText(lbl, pageWidth - marginX - 180f, y, bodyPaint)
-            canvas.drawText(valStr, pageWidth - marginX - 8f - boldBodyPaint.measureText(valStr), y, boldBodyPaint)
-            y += 16f
-        }
         if (taxOrPermitAmount > 0.0) {
             val lbl = if (isEs) "Impuestos / Permisos:" else "Tax / Permits:"
             val valStr = money.format(taxOrPermitAmount)
@@ -308,7 +297,7 @@ object QuotePdf {
         canvas.drawText(totalStr, totalBox.right - 12f - totalPaint.measureText(totalStr), totalBox.top + 22f, totalPaint)
         y += 46f
 
-        // Scope of Work (Multi-page aware)
+        // Scope of Work
         val scopeText = if (isEs) quote.descriptionEs.ifBlank { quote.descriptionEn } else quote.descriptionEn.ifBlank { quote.descriptionEs }
         if (scopeText.isNotBlank()) {
             if (y + 34f > bottomLimit) y = startNewPage()
@@ -330,8 +319,8 @@ object QuotePdf {
             y += 8f
         }
 
-        // Notes / Observations (Multi-page aware)
-        val cleanNotes = stripFinancialTags(quote.observations)
+        // Notes / Observations
+        val cleanNotes = quote.observations.replace(Regex("""\[\[.*?\]\]"""), "").trim()
         if (cleanNotes.isNotBlank()) {
             if (y + 32f > bottomLimit) y = startNewPage()
             canvas.drawText(if (isEs) "NOTAS Y CONDICIONES" else "NOTES & TERMS", marginX, y, sectionPaint)
@@ -346,7 +335,7 @@ object QuotePdf {
             y += 10f
         }
 
-        // Attached Job Photos (Multi-page aware)
+        // Attached Job Photos
         val photoPaths = quote.photoUris.split("|").filter { it.isNotBlank() && File(it).exists() }
         if (photoPaths.isNotEmpty()) {
             if (y + 115f > bottomLimit) y = startNewPage()
@@ -373,7 +362,7 @@ object QuotePdf {
             y += 116f
         }
 
-        // Customer Signature Block (Multi-page aware)
+        // Customer Signature Block
         if (quote.signatureData.isNotBlank()) {
             if (y + 85f > bottomLimit) y = startNewPage()
             canvas.drawText(if (isEs) "FIRMA DE ACEPTACIÓN DEL CLIENTE" else "CUSTOMER ACCEPTANCE SIGNATURE", marginX, y, sectionPaint)
