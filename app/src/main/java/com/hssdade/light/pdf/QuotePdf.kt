@@ -293,26 +293,54 @@ object QuotePdf {
         canvas.drawText(amtHdr, pageWidth - marginX - 8f - tblHdrText.measureText(amtHdr), y + 15f, tblHdrText)
         y += 32f
 
+        // Extract per-line totals if serialized in observations (`[LineItems: id=count:hrs:mat:adj:fLine|...]`)
+        val parsedLineTotals: List<Double> = Regex("""\[LineItems:\s*([^\]]+)\]""")
+            .find(q.observations)
+            ?.groupValues?.get(1)
+            ?.split("|")
+            ?.mapNotNull { entry ->
+                val parts = entry.trim().split("=")
+                if (parts.size == 2) {
+                    val nums = parts[1].split(":").mapNotNull { it.toDoubleOrNull() }
+                    if (nums.size >= 5) nums[4] else null
+                } else null
+            } ?: emptyList()
+
         val serviceParts: List<String> = q.serviceName.split(" / ").filter { it.isNotBlank() }
         val netServiceBudget: Double = (q.total - taxOrPermitAmount).coerceAtLeast(0.0)
         val partCount: Int = serviceParts.size.coerceAtLeast(1)
 
-        serviceParts.forEach { rawPart ->
+        val rawLineAmounts: List<Double> = if (parsedLineTotals.size == serviceParts.size && parsedLineTotals.sum() > 0.0) {
+            val rawSum = parsedLineTotals.sum()
+            val scale = if (netServiceBudget > 0.0) netServiceBudget / rawSum else 1.0
+            parsedLineTotals.map { it * scale }
+        } else {
+            List(partCount) { netServiceBudget / partCount.toDouble() }
+        }
+
+        serviceParts.forEachIndexed { idx, rawPart ->
             val rawTrimmed = rawPart.trim()
             val qtyMatch = Regex("""^\(x(\d+)\)\s*(.+)$""").find(rawTrimmed)
-            val itemCount: Int = (qtyMatch?.groupValues?.get(1)?.toIntOrNull() ?: 1).coerceAtLeast(1)
             val namePart: String = qtyMatch?.groupValues?.get(2) ?: rawTrimmed
 
             val cleanName: String = namePart.split("|").let { arr ->
                 if (arr.size >= 2) (if (isEs) arr[1].trim() else arr[0].trim()) else namePart.trim()
             }.removePrefix("• ").trim()
-            val displayItemName: String = if (itemCount > 1 && !cleanName.startsWith("(x")) "(x$itemCount) $cleanName" else cleanName
 
-            val lineTotalAmount: Double = netServiceBudget / partCount.toDouble()
+            val innerQtyMatch = Regex("""^\(x(\d+)\)\s*(.+)$""").find(cleanName)
+            val itemCount: Int = (qtyMatch?.groupValues?.get(1)?.toIntOrNull()
+                ?: innerQtyMatch?.groupValues?.get(1)?.toIntOrNull()
+                ?: 1).coerceAtLeast(1)
+            val pureName: String = innerQtyMatch?.groupValues?.get(2)?.trim() ?: cleanName
+
+            val displayItemName: String = if (itemCount > 1) "(x$itemCount) $pureName" else pureName
+
+            val lineTotalAmount: Double = rawLineAmounts.getOrElse(idx) { netServiceBudget / partCount.toDouble() }
             val unitPriceAmount: Double = if (lineTotalAmount > 0.0) lineTotalAmount / itemCount.toDouble() else 0.0
 
-            val wrapped = wrapText("• $displayItemName", bodyPaint, contentWidth - 155f)
-            val neededH = wrapped.size * 14f + 6f
+            val wrapped = wrapText("• $displayItemName", bodyPaint, contentWidth - 165f)
+            val lineStep = 15f
+            val neededH = wrapped.size * lineStep + 6f
             if (y + neededH > bottomLimit) {
                 y = startNewPage()
             }
@@ -324,7 +352,7 @@ object QuotePdf {
                     canvas.drawText(uStr, pageWidth - marginX - 105f - mutedPaint.measureText(uStr), y, mutedPaint)
                     canvas.drawText(pStr, pageWidth - marginX - 8f - boldBodyPaint.measureText(pStr), y, boldBodyPaint)
                 }
-                y += 14f
+                y += lineStep
             }
             canvas.drawLine(marginX, y - 2f, pageWidth - marginX, y - 2f, strokePaint)
             y += 6f
