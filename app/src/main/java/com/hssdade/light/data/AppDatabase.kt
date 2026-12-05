@@ -82,6 +82,8 @@ interface QuoteDao {
     @Query("SELECT * FROM quotes ORDER BY createdAt DESC")
     fun observeAll(): Flow<List<QuoteEntity>>
 
+    @Delete suspend fun delete(quote: QuoteEntity)
+    
     @Query("SELECT * FROM quotes ORDER BY createdAt DESC")
     suspend fun getAllOnce(): List<QuoteEntity>
 
@@ -173,7 +175,6 @@ abstract class AppDatabase : RoomDatabase() {
                 "hssdade_light.db"
             )
                 .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
-                .fallbackToDestructiveMigration()
                 .build()
                 .also { instance = it }
         }
