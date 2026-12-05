@@ -817,21 +817,12 @@ fun ApexBidApp(
                                 tab = 2
                             }
                         },
-                        onUpdateQuote = { updated ->
-                            scope.launch { db.quoteDao().update(updated) }
-                        },
                         onDeleteQuote = { target ->
-                            scope.launch {
-                                withContext(Dispatchers.IO) {
-                                    db.openHelper.writableDatabase.delete(
-                                        "quotes",
-                                        "id = ?",
-                                        arrayOf(target.id.toString())
-                                    )
-                                }
-                                Toast.makeText(context, tr(lang, "Pending quote deleted", "Cotización pendiente eliminada"), Toast.LENGTH_SHORT).show()
-                            }
-                        },
+    scope.launch {
+        db.quoteDao().delete(target)
+        Toast.makeText(context, tr(lang, "Pending quote deleted", "Cotización pendiente eliminada"), Toast.LENGTH_SHORT).show()
+    }
+},
                         onExportPdf = { q, mode ->
                             try {
                                 val generated = QuotePdf.create(
