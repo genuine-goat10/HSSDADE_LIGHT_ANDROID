@@ -198,6 +198,7 @@ object WorkOrderPdf {
             val targetW = (targetH * ratio).coerceAtMost(leftHeaderW - 14f)
             val dst = RectF(margin + 4f, y + 2f, margin + 4f + targetW, y + 2f + targetH)
             c.drawBitmap(logoBmp, null, dst, null)
+            logoBmp.recycle()
             logoDrawn = true
         }
         val compStartY = if (logoDrawn) y + 56f else y + 16f
@@ -342,9 +343,16 @@ object WorkOrderPdf {
             val ry = matStartY + i * matRowH
             if (i > 0) c.drawLine(rightColX, ry, rightColX + rightColW, ry, thinLinePaint)
             data.materialLines.getOrNull(i)?.let { m ->
-                c.drawText(m.qty, rightColX + 6f, ry + matRowH - 4.5f, textPaint)
+                c.drawText(m.qty.take(6), rightColX + 6f, ry + matRowH - 4.5f, textPaint)
                 val costSuffix = if (m.cost > 0.0 && data.totalMaterialsOverride == null) " (${currency.format(m.cost)})" else ""
-                c.drawText("${m.description}$costSuffix", rightColX + qtyW + 6f, ry + matRowH - 4.5f, textPaint)
+                val fullMatText = "${m.description}$costSuffix"
+                val maxMatW = rightColW - qtyW - 12f
+                var displayMat = fullMatText
+                while (displayMat.length > 3 && textPaint.measureText(displayMat) > maxMatW) {
+                    displayMat = displayMat.dropLast(1)
+                }
+                if (displayMat.length < fullMatText.length) displayMat = displayMat.dropLast(1) + "…"
+                c.drawText(displayMat, rightColX + qtyW + 6f, ry + matRowH - 4.5f, textPaint)
             }
         }
 
