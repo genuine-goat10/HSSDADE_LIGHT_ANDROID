@@ -1,38 +1,52 @@
-# HSSDADE-LIGHT.CORP — Android source 0.4.0 (cloud APK build)
+# ApexBid — Electrical Estimates, Invoices & Field Operations (Android)
 
-This project is an early Android prototype for residential electrical quotations.
+Android application built with **Kotlin + Jetpack Compose** for residential and commercial electrical contractors. Designed for offline-first field work with bilingual **English / Spanish (EN/ES)** support.
 
-## Included
-- Kotlin + Jetpack Compose application.
-- Local Room database for clients and quotations.
-- Residential electrical service catalog (36 services).
-- Multi-service quotation entry and bilingual Spanish/English quotation content.
-- Customer-facing PDF export.
-- GitHub Actions workflow to compile a debug APK in the cloud from an Android phone.
+---
 
-## Build an APK using only an Android phone
-1. Create a GitHub account or sign in at https://github.com.
-2. Create a **private** repository named `HSSDADE-LIGHT-CORP`.
-3. Upload the contents of this project folder to the repository root (not the ZIP file itself).
-4. Open the repository's **Actions** tab and enable Actions if GitHub asks.
-5. Select **Build Android APK** and tap **Run workflow**.
-6. When the run finishes successfully, open that run and download the artifact named `HSSDADE-LIGHT-CORP-debug-APK`.
-7. Extract the downloaded artifact ZIP and install `app-debug.apk` on the Android phone. Android may ask permission to install unknown apps for the browser or file manager used.
+## Key Features
 
-The workflow uses GitHub-hosted build machines, Java 17, Android SDK 35, and Gradle 8.9. GitHub Actions usage limits and billing depend on the repository visibility and account plan.
+* **Quotes & Invoices:** Multi-service estimates with customizable hours (0.25h steps), base/extra materials, tax/permits, minimum visit toggle, digital customer signature, and up to 6 job-site photos.
+* **Bilingual Electrical Catalog:** 166 unique residential and commercial electrical services (`ServiceCatalog.kt`) in English and Spanish across 4 categories.
+* **PDF Generation & Sharing:**
+  * Customer-facing **Estimates & Invoices** (`QuotePdf.kt`) with company logo, itemized pricing, scope of work, photos, signature, and customizable payment schedule footer.
+  * **Work Orders / Time & Material (T&M)** sheets (`WorkOrderPdf.kt`) for Invoice, Proposal, Contract, and Change Order.
+  * **Financial & Operations Reports** (`BusinessReportPdf.kt`) by period (week, month, 6 months, all time).
+* **2-Week Schedule & Route Optimization:** Manage daily visits, parse client SMS/WhatsApp messages automatically, send "On the Way" ETA SMS, and launch optimized multi-stop routes in Google Maps.
+* **Appointment Reminders:** Configurable advance notifications for today's appointments with tap-to-open support and automatic rescheduling after device reboot (`BOOT_COMPLETED`).
+* **NEC Field Tools:** Single-gauge and mixed-gauge Conduit Fill tables (EMT, PVC Sch 40/80, RMC, Liquidtight), 1-Phase Voltage Drop calculator, and Blueprint/Plan Image Estimator.
+* **Local-First Storage & Backup:** Room SQLite database (v5) for clients, quotes, and appointments, plus JSON export/import backup.
 
-## Important prototype limitations
-- This is a **debug/test APK**, not a signed production release for public distribution.
-- The project has not yet been compiled or tested on a physical device. The first cloud build will reveal any build errors that need fixing.
-- Google sign-in and automatic cloud synchronization are not implemented.
-- Local/offline storage is present; syncing after reconnecting is not implemented.
-- Selected services are currently stored together in the quotation record, not as independent database line items.
-- The minimum-visit charge is stored as a setting but is not automatically applied.
-- Review labor rates and other estimating settings in the app before using quotes with customers.
+---
 
+## Tech Stack
 
-## Build cloud (v0.4.1)
-- Compose compiler plugin aligned with Kotlin 2.0.21.
-- GitHub Actions installs Gradle 8.9 and Android SDK 35, so the Gradle Wrapper is not required by the current workflow.
-- The current manifest uses the built-in Android theme and does not reference app resources; a res/ directory is not required for this configuration.
-- Build workflow: `.github/workflows/android-apk.yml` (manual dispatch or push to main).
+* **Language & UI:** Kotlin 2.0.21, Jetpack Compose (Material 3), Compose BOM `2024.12.01`
+* **Database:** Room `2.6.1` with KSP (`2.0.21-1.0.28`)
+* **Android SDK:** `compileSdk 35`, `targetSdk 35`, `minSdk 26`
+* **Build System:** Gradle `8.9`, Android Gradle Plugin `8.7.3`, JDK `17`
+
+---
+
+## Security & Signing Configuration
+
+Signing keys and credentials are never stored in the repository (`*.jks` and `*.keystore` are git-ignored). Release builds have R8 minification and resource shrinking enabled (`isMinifyEnabled = true`, `isShrinkResources = true`), `android:allowBackup="false"`, and restricted `FileProvider` paths.
+
+To sign APKs via GitHub Actions, configure these repository secrets under **Settings → Secrets and variables → Actions**:
+
+| Secret Name | Description |
+| :--- | :--- |
+| `APEXBID_KEYSTORE_BASE64` | Base64-encoded `.jks` keystore file |
+| `APEXBID_STORE_PASSWORD` | Keystore password |
+| `APEXBID_KEY_ALIAS` | Signing key alias |
+| `APEXBID_KEY_PASSWORD` | Signing key password |
+
+---
+
+## Cloud Build (GitHub Actions)
+
+Workflow file: `.github/workflows/android-apk.yml` (runs on push to `main`/`master` or manual `workflow_dispatch`).
+
+1. Open the **Actions** tab in GitHub.
+2. Select **Build Android APK** → **Run workflow**.
+3. Once completed, download the **`ApexBid-apk`** artifact and extract `ApexBid.apk` to install on Android.
