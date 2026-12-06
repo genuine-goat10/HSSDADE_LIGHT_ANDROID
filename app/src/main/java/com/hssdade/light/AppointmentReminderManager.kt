@@ -13,11 +13,43 @@ import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
+import com.hssdade.light.data.AppDatabase
 import com.hssdade.light.data.AppointmentEntity
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
+
+class BootReminderReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        if (intent.action != Intent.ACTION_BOOT_COMPLETED &&
+            intent.action != Intent.ACTION_MY_PACKAGE_REPLACED
+        ) return
+
+        val pendingResult = goAsync()
+        CoroutineScope(Dispatchers.IO).launch {
+            try {
+                if (AppointmentReminderManager.isEnabled(context)) {
+                    val appts = AppDatabase.get(context).appointmentDao().getAllOnce()
+                    val lang = EstimateSettings.load(context).languageCode
+                    AppointmentReminderManager.scheduleTodayAppointments(
+                        context = context,
+                        appointments = appts,
+                        enabled = true,
+                        minutesBefore = AppointmentReminderManager.getMinutesBefore(context),
+                        lang = lang
+                    )
+                }
+            } catch (_: Exception) {
+            } finally {
+                pendingResult.finish()
+            }
+        }
+    }
+}
 
 class AppointmentReminderReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
@@ -55,11 +87,22 @@ class AppointmentReminderReceiver : BroadcastReceiver() {
         val smallIconRes = context.resources.getIdentifier("apexbid_icon", "drawable", context.packageName)
             .takeIf { it != 0 } ?: android.R.drawable.ic_dialog_info
 
+        val openAppIntent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        val contentPendingIntent = PendingIntent.getActivity(
+            context,
+            0,
+            openAppIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
         val notif = NotificationCompat.Builder(context, AppointmentReminderManager.CHANNEL_ID)
             .setSmallIcon(smallIconRes)
             .setContentTitle(contentTitle)
             .setContentText(bodyText)
             .setStyle(NotificationCompat.BigTextStyle().bigText(bodyText))
+            .setContentIntent(contentPendingIntent)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setCategory(NotificationCompat.CATEGORY_REMINDER)
             .setAutoCancel(true)
