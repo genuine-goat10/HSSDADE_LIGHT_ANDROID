@@ -692,25 +692,23 @@ fun WorkOrderSheetDialog(
                                 Text(if (lang == "es") "Limpiar Firma" else "Clear Signature")
                             }
 
-                            if (lastGeneratedPdf != null) {
-                                Surface(
-                                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f),
-                                    shape = RoundedCornerShape(8.dp),
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                        Text(
-                                            text = if (lang == "es") {
-                                                "✓ Guardado en Descargas: ${lastGeneratedPdf!!.fileName}"
-                                            } else {
-                                                "✓ Saved to Downloads: ${lastGeneratedPdf!!.fileName}"
-                                            },
-                                            style = MaterialTheme.typography.labelMedium,
-                                            fontWeight = FontWeight.Bold,
-                                            color = MaterialTheme.colorScheme.secondary
-                                        )
-                                    }
-                                }
+                            if lastGeneratedPdf?.let { pdf ->
+    Surface(
+        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f),
+        shape = RoundedCornerShape(8.dp),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(
+                text = if (lang == "es") "✓ Guardado en Descargas: ${pdf.fileName}"
+                else "✓ Saved to Downloads: ${pdf.fileName}",
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.secondary
+            )
+        }
+    }
+}
                             }
                         }
                     }
