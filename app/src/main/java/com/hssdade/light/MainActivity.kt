@@ -818,11 +818,11 @@ fun ApexBidApp(
                             }
                         },
                         onDeleteQuote = { target ->
-    scope.launch {
-        db.quoteDao().delete(target)
-        Toast.makeText(context, tr(lang, "Pending quote deleted", "Cotización pendiente eliminada"), Toast.LENGTH_SHORT).show()
-    }
-},
+                          scope.launch {
+                            db.quoteDao().delete(target)
+                            Toast.makeText(context, tr(lang, "Pending quote deleted", "Cotización pendiente eliminada"), Toast.LENGTH_SHORT).show()
+                          }
+                        },
                         onExportPdf = { q, mode ->
                             try {
                                 val generated = QuotePdf.create(
