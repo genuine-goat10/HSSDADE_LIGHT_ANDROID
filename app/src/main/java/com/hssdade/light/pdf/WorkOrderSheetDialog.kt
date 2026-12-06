@@ -227,6 +227,7 @@ fun WorkOrderSheetDialog(
             )
         )
         lastGeneratedPdf = generated
+        sigBitmap?.recycle()
         return generated
     }
 
