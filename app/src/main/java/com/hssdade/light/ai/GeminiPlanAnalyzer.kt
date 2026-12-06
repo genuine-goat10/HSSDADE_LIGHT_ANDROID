@@ -12,8 +12,10 @@ import java.net.URL
 
 data class PlanAnalysisResult(
     val outlets: Int,
+    val switches: Int,
     val lights: Int,
     val circuits: Int,
+    val panels: Int,
     val sqFt: Int,
     val confidence: String,
     val summaryEn: String,
@@ -23,7 +25,6 @@ data class PlanAnalysisResult(
 
 object GeminiPlanAnalyzer {
 
-    // Pega aquí tu URL real de Cloudflare Worker
     private const val WORKER_URL = "https://apexbid-plan-ai.juliojavier25-jjcl.workers.dev"
     private const val APP_SECRET = "ApexBid_2026_K9mP4vX7qR2wN8zL"
 
@@ -64,8 +65,10 @@ object GeminiPlanAnalyzer {
                 val json = JSONObject(responseBody)
                 val result = PlanAnalysisResult(
                     outlets = json.optInt("outlets", 0).coerceIn(0, 200),
+                    switches = json.optInt("switches", 0).coerceIn(0, 150),
                     lights = json.optInt("lights", 0).coerceIn(0, 200),
                     circuits = json.optInt("circuits", 0).coerceIn(0, 60),
+                    panels = json.optInt("panels", 0).coerceIn(0, 10),
                     sqFt = json.optInt("sqFt", 0).coerceIn(0, 50_000),
                     confidence = json.optString("confidence", "medium"),
                     summaryEn = json.optString("summaryEn", "AI blueprint scan completed"),
@@ -78,7 +81,7 @@ object GeminiPlanAnalyzer {
             }
         }
 
-    private fun encodeResizedJpegBase64(imagePath: String, maxDim: Int = 1280): String? {
+    private fun encodeResizedJpegBase64(imagePath: String, maxDim: Int = 2048): String? {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeFile(imagePath, bounds)
         val origW = bounds.outWidth
@@ -108,7 +111,7 @@ object GeminiPlanAnalyzer {
         }
 
         val baos = ByteArrayOutputStream()
-        finalBmp.compress(Bitmap.CompressFormat.JPEG, 82, baos)
+        finalBmp.compress(Bitmap.CompressFormat.JPEG, 90, baos)
         finalBmp.recycle()
         return Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP)
     }
