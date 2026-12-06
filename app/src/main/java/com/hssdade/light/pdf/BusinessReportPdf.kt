@@ -169,7 +169,12 @@ object BusinessReportPdf {
                 y = nextPage()
             }
             val dt = dateFmt.format(Date(q.createdAt))
-            val leftStr = "$dt · ${q.clientName} [${q.status}]"
+            val displayStatus = if (isEs) q.status else when (q.status) {
+                "Facturada" -> "Invoiced"
+                "Aprobada" -> "Approved"
+                else -> "Pending"
+            }
+            val leftStr = "$dt · ${q.clientName} [$displayStatus]"
             val rightStr = money.format(q.total)
             canvas.drawText(leftStr.take(66), marginX, y, bodyPaint)
             canvas.drawText(rightStr, pageWidth - marginX - boldBody.measureText(rightStr), y, boldBody)
