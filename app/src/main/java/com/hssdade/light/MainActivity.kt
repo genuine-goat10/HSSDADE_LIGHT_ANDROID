@@ -808,22 +808,25 @@ fun ApexBidApp(
                         }
                     )
                     3 -> HistoryScreen(
-                        lang = lang,
-                        quotes = quotes,
-                        invoicesOnly = false,
-                        onEditQuote = { q ->
-                            if (q.status != "Facturada") {
-                                editingQuote = q
-                                tab = 2
-                            }
-                        },
-                        onDeleteQuote = { target ->
-                          scope.launch {
-                            db.quoteDao().delete(target)
-                            Toast.makeText(context, tr(lang, "Pending quote deleted", "Cotización pendiente eliminada"), Toast.LENGTH_SHORT).show()
-                          }
-                        },
-                        onExportPdf = { q, mode ->
+    lang = lang,
+    quotes = quotes,
+    invoicesOnly = false,
+    onEditQuote = { q ->
+        if (q.status != "Facturada") {
+            editingQuote = q
+            tab = 2
+        }
+    },
+    onUpdateQuote = { updated ->
+        scope.launch { db.quoteDao().update(updated) }
+    },
+    onDeleteQuote = { target ->
+        scope.launch {
+            db.quoteDao().delete(target)
+            Toast.makeText(context, tr(lang, "Pending quote deleted", "Cotización pendiente eliminada"), Toast.LENGTH_SHORT).show()
+        }
+    },
+    onExportPdf = { q, mode ->
                             try {
                                 val generated = QuotePdf.create(
                                     context = context,
