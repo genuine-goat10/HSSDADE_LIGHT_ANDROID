@@ -4,19 +4,22 @@ import com.hssdade.light.data.ServiceItem
 
 object SmartScopeAssistant {
 
+    private val evWordRegex = Regex("""\bev\b""")
+
     fun buildDetailedLineItemDescription(
         item: ServiceItem,
         quantity: Int = 1,
         extraContext: String = ""
     ): Pair<String, String> {
-        val qtyPrefixEs = if (quantity > 1) "(x$quantity) " else ""
-        val qtyPrefixEn = if (quantity > 1) "(x$quantity) " else ""
+        val qtyPrefix = if (quantity > 1) "(x$quantity) " else ""
         val nameLower = "${item.nameEs} ${item.nameEn}".lowercase()
+
+        val isEv = evWordRegex.containsMatchIn(nameLower) || "cargador" in nameLower || "nema 14-50" in nameLower
 
         val specEs = when {
             "panel" in nameLower || "tablero" in nameLower || "subpanel" in nameLower || "breaker" in nameLower ->
                 "Incluye verificación de bus/barras, torque calibrado según fabricante y etiquetado claro de circuitos; cumple requisitos NEC de espacio de trabajo, protección AFCI/GFCI y puesta a tierra/unión (grounding & bonding)."
-            "ev" in nameLower || "cargador" in nameLower || "nema 14-50" in nameLower ->
+            isEv ->
                 "Incluye cálculo de carga continua al 125% (NEC Art. 625), conductor de calibre adecuado, desconectador/protección requerida, fijación segura y prueba de voltaje y continuidad bajo carga."
             "mini-split" in nameLower || "a/c" in nameLower || "hvac" in nameLower || "condensadora" in nameLower || "desconect" in nameLower ->
                 "Incluye caja desconectadora dentro de línea de vista, liquidtight flexible whip con conectores listados, protección contra sobrecorriente según placa del equipo (MCA/MOP) y verificación de voltaje."
@@ -39,7 +42,7 @@ object SmartScopeAssistant {
         val specEn = when {
             "panel" in nameLower || "tablero" in nameLower || "subpanel" in nameLower || "breaker" in nameLower ->
                 "Includes bus/lug inspection, manufacturer-specified torque, and clear circuit labeling; complies with NEC working space, AFCI/GFCI protection, and grounding/bonding rules."
-            "ev" in nameLower || "cargador" in nameLower || "nema 14-50" in nameLower ->
+            isEv ->
                 "Includes 125% continuous load calculation (NEC Art. 625), properly sized conductors, required disconnect/overcurrent protection, secure mounting, and full voltage/load testing."
             "mini-split" in nameLower || "a/c" in nameLower || "hvac" in nameLower || "condensadora" in nameLower || "desconect" in nameLower ->
                 "Includes sight-line disconnect box, listed liquidtight whip with fittings, overcurrent protection per equipment nameplate (MCA/MOP), and voltage verification."
@@ -62,8 +65,8 @@ object SmartScopeAssistant {
         val ctxNoteEs = if (extraContext.isNotBlank()) " Detalle adicional: ${extraContext.trim()}." else ""
         val ctxNoteEn = if (extraContext.isNotBlank()) " Additional detail: ${extraContext.trim()}." else ""
 
-        val es = "• $qtyPrefixEs${item.nameEs}: $specEs$ctxNoteEs"
-        val en = "• $qtyPrefixEn${item.nameEn}: $specEn$ctxNoteEn"
+        val es = "• $qtyPrefix${item.nameEs}: $specEs$ctxNoteEs"
+        val en = "• $qtyPrefix${item.nameEn}: $specEn$ctxNoteEn"
         return es to en
     }
 
@@ -82,14 +85,13 @@ object SmartScopeAssistant {
         val assistedIntroEs = if (roughNotesEs.isNotBlank()) {
             "Alcance asistido basado en notas de campo y servicios seleccionados:\n${roughNotesEs.trim()}"
         } else {
-            "Alcance técnico detallado de los servicios eléctricos seleccionados (estimado: ${selectedServices.sumOf { it.first.hours * it.second }} hrs de equipo):"
+            "Alcance técnico detallado de los servicios eléctricos seleccionados:"
         }
 
-        val assistedIntroEn = if (roughNotesEn.isNotBlank() || roughNotesEs.isNotBlank()) {
-            val baseNote = if (roughNotesEn.isNotBlank()) roughNotesEn.trim() else roughNotesEs.trim()
-            "Assisted scope based on field notes and selected services:\n$baseNote"
+        val assistedIntroEn = if (roughNotesEn.isNotBlank()) {
+            "Assisted scope based on field notes and selected services:\n${roughNotesEn.trim()}"
         } else {
-            "Detailed technical scope for selected electrical services (estimated crew time: ${selectedServices.sumOf { it.first.hours * it.second }} hrs):"
+            "Detailed technical scope for the selected electrical services:"
         }
 
         val fullEs = buildString {
