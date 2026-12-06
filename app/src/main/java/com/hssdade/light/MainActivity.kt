@@ -6139,7 +6139,7 @@ fun ToolsScreen(
                 fontWeight = FontWeight.Bold
             )
 
-            // Tool 0: Work Order / Time & Material Sheet PDF
+            // Tool 0: Work Order / Time & Material Sheet PDF (PRO)
             Card(
                 Modifier.fillMaxWidth(),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f))
@@ -6159,34 +6159,58 @@ fun ToolsScreen(
                             )
                         }
                         Surface(
-                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
+                            color = if (proPreviewUnlocked) Color(0xFF2D8A78).copy(alpha = 0.2f) else MaterialTheme.colorScheme.secondaryContainer,
                             shape = RoundedCornerShape(6.dp)
                         ) {
                             Text(
-                                text = "PDF / T&M",
+                                text = if (proPreviewUnlocked) tr(lang, "PRO UNLOCKED", "PRO ACTIVO") else "PRO",
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                color = if (proPreviewUnlocked) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
                             )
                         }
                     }
-                    Text(
-                        tr(
-                            lang,
-                            "Generate project work orders (Invoice, Proposal, Contract, Change Order) with assisted work description, labor by technician, materials, terms & signature.",
-                            "Genera órdenes de trabajo por proyecto (Invoice, Proposal, Contract, Change Order) con descripción asistida, mano de obra por técnico, materiales, términos y firma."
-                        ),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Button(
-                        onClick = { showWorkOrderDialog = true },
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Icon(Icons.Filled.PictureAsPdf, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text(tr(lang, "Create Work Order (T&M)", "Crear Orden de Trabajo (T&M)"))
+
+                    if (!proPreviewUnlocked) {
+                        Text(
+                            tr(
+                                lang,
+                                "Unlock Pro to generate Work Orders / Time & Material PDFs (Invoice, Proposal, Contract, Change Order) with assisted descriptions, labor by tech, materials & signature.",
+                                "Activa el Plan Pro para generar Órdenes de Trabajo / Tiempo y Materiales en PDF (Factura, Propuesta, Contrato, Orden de Cambio) con descripción asistida, mano de obra, materiales y firma."
+                            ),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Button(
+                            onClick = {
+                                proPreviewUnlocked = true
+                                ProPlanManager.setProActive(context, true)
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Icon(Icons.Filled.LockOpen, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(tr(lang, "Enable Pro Preview", "Activar Vista Previa Pro"))
+                        }
+                    } else {
+                        Text(
+                            tr(
+                                lang,
+                                "Generate project work orders (Invoice, Proposal, Contract, Change Order) with assisted work description, labor by technician, materials, terms & signature.",
+                                "Genera órdenes de trabajo por proyecto (Factura, Propuesta, Contrato, Orden de Cambio) con descripción asistida, mano de obra por técnico, materiales, términos y firma."
+                            ),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Button(
+                            onClick = { showWorkOrderDialog = true },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Icon(Icons.Filled.PictureAsPdf, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(tr(lang, "Create Work Order (T&M)", "Crear Orden de Trabajo (T&M)"))
+                        }
                     }
                 }
             }
