@@ -5733,6 +5733,7 @@ fun QuotePreviewDialog(
                         color = MaterialTheme.colorScheme.primary
                     )
                 }
+                Spacer(Modifier.height(12.dp))
             }
         },
         confirmButton = {
