@@ -50,7 +50,8 @@ data class WorkOrderData(
     val licenseNumber: String = "",
     val logoUri: String? = null,
     val customerSignature: Bitmap? = null,
-    val signatureDate: String = ""
+    val signatureDate: String = "",
+    val isEs: Boolean = false
 ) {
     val totalLabor: Double get() = techLines.sumOf { it.amount }
     val totalMaterials: Double get() = totalMaterialsOverride ?: materialLines.sumOf { it.cost }
@@ -69,7 +70,6 @@ object WorkOrderPdf {
     private val currency = NumberFormat.getCurrencyInstance(Locale.US)
 
     private fun loadCompanyLogo(context: Context, logoUri: String?): Bitmap? {
-        // 1. Check custom company logo saved in Settings (`company_logo.png`)
         try {
             val internalLogo = File(context.filesDir, "company_logo.png")
             if (internalLogo.exists()) {
@@ -77,7 +77,6 @@ object WorkOrderPdf {
             }
         } catch (_: Exception) { }
 
-        // 2. Check explicit URI if provided
         if (!logoUri.isNullOrBlank()) {
             try {
                 context.contentResolver.openInputStream(Uri.parse(logoUri))?.use { stream ->
@@ -86,7 +85,6 @@ object WorkOrderPdf {
             } catch (_: Exception) { }
         }
 
-        // 3. Fallback to app icon resource (`R.drawable.apexbid_icon`)
         return try {
             val resId = context.resources.getIdentifier("apexbid_icon", "drawable", context.packageName)
             if (resId != 0) BitmapFactory.decodeResource(context.resources, resId) else null
@@ -133,8 +131,9 @@ object WorkOrderPdf {
     }
 
     fun generateWithDownload(context: Context, data: WorkOrderData): GeneratedWorkOrderPdf {
+        val isEs = data.isEs
         val doc = PdfDocument()
-        val pageInfo = PdfDocument.PageInfo.Builder(612, 792, 1).create() // US Letter 8.5x11 in @ 72dpi
+        val pageInfo = PdfDocument.PageInfo.Builder(612, 792, 1).create()
         val page = doc.startPage(pageInfo)
         val c = page.canvas
 
@@ -189,7 +188,6 @@ object WorkOrderPdf {
         val rightHeaderW = contentW - leftHeaderW
         val headerH = 118f
 
-        // Left: Company logo + details
         val logoBmp = loadCompanyLogo(context, data.logoUri)
         var logoDrawn = false
         if (logoBmp != null) {
@@ -203,8 +201,15 @@ object WorkOrderPdf {
         }
         val compStartY = if (logoDrawn) y + 56f else y + 16f
         c.drawText(data.companyName.uppercase(), margin + 4f, compStartY, titlePaint)
-        c.drawText(data.companySubtitle, margin + 4f, compStartY + 13f, boldPaint)
-        c.drawText(data.companyTagline, margin + 4f, compStartY + 24f, smallPaint)
+        val subtitleText = if (isEs && data.companySubtitle == "Licensed Electrical Contractor") {
+            "Contratista Eléctrico Licenciado"
+        } else data.companySubtitle
+        val taglineText = if (isEs && data.companyTagline == "Residential • Commercial • Industrial") {
+            "Residencial • Comercial • Industrial"
+        } else data.companyTagline
+
+        c.drawText(subtitleText, margin + 4f, compStartY + 13f, boldPaint)
+        c.drawText(taglineText, margin + 4f, compStartY + 24f, smallPaint)
         if (data.companyAddress.isNotBlank()) {
             c.drawText(data.companyAddress, margin + 4f, compStartY + 35f, smallPaint)
         }
@@ -216,29 +221,27 @@ object WorkOrderPdf {
         // Right: Document type checkboxes + Client/Job info box
         c.drawRect(rightHeaderX, y, rightHeaderX + rightHeaderW, y + headerH, borderPaint)
 
-        // Checkboxes row (top 26pt)
         val cbH = 26f
         c.drawLine(rightHeaderX, y + cbH, rightHeaderX + rightHeaderW, y + cbH, borderPaint)
         val col1X = rightHeaderX + 8f
-        val col2X = rightHeaderX + rightHeaderW * 0.36f
+        val col2X = rightHeaderX + rightHeaderW * 0.34f
         val col3X = rightHeaderX + rightHeaderW * 0.68f
 
-        drawCheckbox(c, col1X, y + 4f, "INVOICE", data.docType.equals("INVOICE", true), smallBoldPaint, borderPaint)
-        drawCheckbox(c, col1X, y + 15f, "PROPOSAL", data.docType.equals("PROPOSAL", true), smallBoldPaint, borderPaint)
-        drawCheckbox(c, col2X, y + 4f, "CONTRACT", data.docType.equals("CONTRACT", true), smallBoldPaint, borderPaint)
-        drawCheckbox(c, col2X, y + 15f, "CHANGE ORDER", data.docType.equals("CHANGE ORDER", true), smallBoldPaint, borderPaint)
-        drawCheckbox(c, col3X, y + 4f, "RESIDENTIAL", data.projectCategory.equals("RESIDENTIAL", true), smallBoldPaint, borderPaint)
-        drawCheckbox(c, col3X, y + 15f, "COMMERCIAL", data.projectCategory.equals("COMMERCIAL", true), smallBoldPaint, borderPaint)
+        drawCheckbox(c, col1X, y + 4f, if (isEs) "FACTURA" else "INVOICE", data.docType.equals("INVOICE", true), smallBoldPaint, borderPaint)
+        drawCheckbox(c, col1X, y + 15f, if (isEs) "PROPUESTA" else "PROPOSAL", data.docType.equals("PROPOSAL", true), smallBoldPaint, borderPaint)
+        drawCheckbox(c, col2X, y + 4f, if (isEs) "CONTRATO" else "CONTRACT", data.docType.equals("CONTRACT", true), smallBoldPaint, borderPaint)
+        drawCheckbox(c, col2X, y + 15f, if (isEs) "ORDEN CAMBIO" else "CHANGE ORDER", data.docType.equals("CHANGE ORDER", true), smallBoldPaint, borderPaint)
+        drawCheckbox(c, col3X, y + 4f, if (isEs) "RESIDENCIAL" else "RESIDENTIAL", data.projectCategory.equals("RESIDENTIAL", true), smallBoldPaint, borderPaint)
+        drawCheckbox(c, col3X, y + 15f, if (isEs) "COMERCIAL" else "COMMERCIAL", data.projectCategory.equals("COMMERCIAL", true), smallBoldPaint, borderPaint)
 
-        // Client info rows (5 rows of ~18.4pt each)
         val infoStartY = y + cbH
         val rowH = (headerH - cbH) / 5f
         val infoFields = listOf(
-            "DATE:" to data.date,
-            "CLIENT NAME:" to data.clientName,
-            "JOB ADDRESS:" to data.jobAddress,
-            "BILLING ADDRESS:" to data.billingAddress,
-            "PHONE:" to data.phone
+            (if (isEs) "FECHA:" else "DATE:") to data.date,
+            (if (isEs) "CLIENTE:" else "CLIENT NAME:") to data.clientName,
+            (if (isEs) "DIR. TRABAJO:" else "JOB ADDRESS:") to data.jobAddress,
+            (if (isEs) "DIR. FACTURA:" else "BILLING ADDRESS:") to data.billingAddress,
+            (if (isEs) "TELÉFONO:" else "PHONE:") to data.phone
         )
         infoFields.forEachIndexed { idx, (label, value) ->
             val ry = infoStartY + idx * rowH
@@ -262,32 +265,82 @@ object WorkOrderPdf {
         val secHdrH = 18f
         c.drawRect(margin, y, margin + leftColW, y + secHdrH, headerBgPaint)
         c.drawRect(margin, y, margin + leftColW, y + secHdrH, borderPaint)
-        c.drawText("DESCRIPTION OF WORK", margin + leftColW * 0.26f, y + 12.5f, boldPaint)
+        val descTitle = if (isEs) "DESCRIPCIÓN DEL TRABAJO" else "DESCRIPTION OF WORK"
+        val descTitleX = margin + (leftColW - boldPaint.measureText(descTitle)) / 2f
+        c.drawText(descTitle, descTitleX, y + 12.5f, boldPaint)
 
-        // Left Ruled Lines (24 lines)
+        // Left Ruled Lines (24 lines) with bottom 2 rows strictly reserved for Company & License
         val descStartY = y + secHdrH
         val descRowCount = 24
         val descRowH = (bodyH - secHdrH) / descRowCount
-        for (i in 1 until descRowCount) {
-            val ly = descStartY + i * descRowH
-            c.drawLine(margin, ly, margin + leftColW, ly, thinLinePaint)
+        val maxStandardLines = descRowCount - 2
+        val reserveTopY = descStartY + maxStandardLines * descRowH
+
+        // Auto-fit description text above the reserved Company/License block
+        val maxDescW = leftColW - 14f
+        val standardWrapped = wrapLines(data.descriptionLines, textPaint, maxDescW)
+
+        if (standardWrapped.size <= maxStandardLines) {
+            // Draw all 24 ruled lines cleanly
+            for (i in 1 until descRowCount) {
+                val ly = descStartY + i * descRowH
+                c.drawLine(margin, ly, margin + leftColW, ly, thinLinePaint)
+            }
+            standardWrapped.forEachIndexed { idx, line ->
+                c.drawText(line, margin + 7f, descStartY + (idx + 1) * descRowH - 4f, textPaint)
+            }
+        } else {
+            // Compact auto-fit mode so long descriptions fit cleanly without overlapping Company/License
+            val availableH = reserveTopY - descStartY - 8f
+            var chosenSize = 8.4f
+            var chosenLines: List<String> = standardWrapped
+            var chosenLineH = 11.2f
+
+            val candidateSizes = listOf(8.4f, 8.0f, 7.6f, 7.2f, 6.8f)
+            val fitPaint = Paint(textPaint)
+            for (sz in candidateSizes) {
+                fitPaint.textSize = sz
+                val wrapped = wrapLines(data.descriptionLines, fitPaint, maxDescW)
+                val lh = sz + 2.8f
+                chosenSize = sz
+                chosenLines = wrapped
+                chosenLineH = lh
+                if (wrapped.size * lh <= availableH) break
+            }
+
+            fitPaint.textSize = chosenSize
+            val maxFitLines = (availableH / chosenLineH).toInt().coerceAtLeast(1)
+            val linesToDraw = if (chosenLines.size > maxFitLines) {
+                val cut = chosenLines.take(maxFitLines).toMutableList()
+                cut[cut.lastIndex] = cut.last().dropLast(1).trimEnd() + "…"
+                cut
+            } else {
+                chosenLines
+            }
+
+            // Draw separator line above reserved footer and between the last 2 footer rows
+            c.drawLine(margin, reserveTopY, margin + leftColW, reserveTopY, thinLinePaint)
+            c.drawLine(margin, reserveTopY + descRowH, margin + leftColW, reserveTopY + descRowH, thinLinePaint)
+
+            var curY = descStartY + chosenLineH
+            linesToDraw.forEach { line ->
+                c.drawText(line, margin + 7f, curY, fitPaint)
+                curY += chosenLineH
+            }
         }
 
-        // Wrap and draw description lines across ruled rows
-        val wrappedDesc = wrapLines(data.descriptionLines, textPaint, leftColW - 14f)
-        wrappedDesc.take(descRowCount - 2).forEachIndexed { idx, line ->
-            c.drawText(line, margin + 7f, descStartY + (idx + 1) * descRowH - 4f, textPaint)
-        }
-        // Bottom company & license stamp on last two ruled lines
+        // Bottom company & license stamp ALWAYS guaranteed on the last two rows
         c.drawText(data.companyName, margin + 7f, descStartY + (descRowCount - 1) * descRowH - 4f, boldPaint)
         if (data.licenseNumber.isNotBlank()) {
             c.drawText("Lic. ${data.licenseNumber}", margin + 7f, descStartY + descRowCount * descRowH - 4f, boldPaint)
         }
 
-        // Right Top: LABOR (Header + Subheader + 4 tech rows)
+        // Right Top: LABOR
         c.drawRect(rightColX, y, rightColX + rightColW, y + secHdrH, headerBgPaint)
         c.drawRect(rightColX, y, rightColX + rightColW, y + secHdrH, borderPaint)
-        c.drawText("LABOR", rightColX + rightColW * 0.43f, y + 12.5f, boldPaint)
+        val laborTitle = if (isEs) "MANO DE OBRA" else "LABOR"
+        val laborTitleX = rightColX + (rightColW - boldPaint.measureText(laborTitle)) / 2f
+        c.drawText(laborTitle, laborTitleX, y + 12.5f, boldPaint)
 
         val subHdrY = y + secHdrH
         val subHdrH = 15f
@@ -302,10 +355,10 @@ object WorkOrderPdf {
         val xRate = xHrs + hrsColW
         val xAmt = xRate + rateColW
 
-        c.drawText("TECHNICIAN", xTech + 6f, subHdrY + 11f, smallBoldPaint)
+        c.drawText(if (isEs) "TÉCNICO" else "TECHNICIAN", xTech + 6f, subHdrY + 11f, smallBoldPaint)
         c.drawText("HRS", xHrs + 6f, subHdrY + 11f, smallBoldPaint)
-        c.drawText("RATE", xRate + 6f, subHdrY + 11f, smallBoldPaint)
-        c.drawText("AMOUNT", xAmt + 4f, subHdrY + 11f, smallBoldPaint)
+        c.drawText(if (isEs) "TARIFA" else "RATE", xRate + 6f, subHdrY + 11f, smallBoldPaint)
+        c.drawText(if (isEs) "IMPORTE" else "AMOUNT", xAmt + 4f, subHdrY + 11f, smallBoldPaint)
 
         val laborRows = 4
         val laborRowH = 18.5f
@@ -333,8 +386,10 @@ object WorkOrderPdf {
 
         val qtyW = 38f
         c.drawLine(rightColX + qtyW, matHdrY, rightColX + qtyW, y + bodyH, thinLinePaint)
-        c.drawText("QTY", rightColX + 9f, matHdrY + 12.5f, smallBoldPaint)
-        c.drawText("MATERIALS", rightColX + qtyW + (rightColW - qtyW) * 0.34f, matHdrY + 12.5f, boldPaint)
+        c.drawText(if (isEs) "CANT." else "QTY", rightColX + 7f, matHdrY + 12.5f, smallBoldPaint)
+        val matTitle = if (isEs) "MATERIALES" else "MATERIALS"
+        val matTitleX = rightColX + qtyW + (rightColW - qtyW - boldPaint.measureText(matTitle)) / 2f
+        c.drawText(matTitle, matTitleX, matHdrY + 12.5f, boldPaint)
 
         val matStartY = matHdrY + secHdrH
         val matRows = 19
@@ -363,22 +418,42 @@ object WorkOrderPdf {
         val totalsW = 165f
         val legalW = contentW - totalsW - 8f
 
-        c.drawText(data.termsLabel.uppercase(), margin + 28f, y + 14f, titlePaint)
-        val legal1 = "ALL PAST DUE INVOICES ARE SUBJECT TO A 1 ½% PER MONTH FINANCE"
-        val legal2 = "CHARGE. (18% PER ANNUM)."
-        val legal3 = "BY SIGNING THIS CONTRACT, CUSTOMER AGREES THAT IF PAYMENT IS NOT"
-        val legal4 = "RECEIVED FOR SERVICES RENDERED OR IF COLLECTION PROCEEDINGS ARE"
-        val legal5 = "NECESSARY TO ENFORCE PAYMENT, CUSTOMER SHALL BE LIABLE TO"
-        val legal6 = "CONTRACTOR AND/OR ASSIGNEES FOR ALL COSTS AND REASONABLE"
-        val legal7 = "ATTORNEY AS FEES INCURRED TO ENFORCE ITS RIGHTS."
+        val displayTerms = if (isEs && data.termsLabel.equals("TERMS: NET 20 DAYS", ignoreCase = true)) {
+            "TÉRMINOS: NETO 20 DÍAS"
+        } else {
+            data.termsLabel.uppercase()
+        }
+        c.drawText(displayTerms, margin + 28f, y + 14f, titlePaint)
 
-        c.drawText(legal1, margin + 2f, y + 30f, smallBoldPaint)
-        c.drawText(legal2, margin + 2f, y + 40f, smallBoldPaint)
-        c.drawText(legal3, margin + 2f, y + 55f, smallBoldPaint)
-        c.drawText(legal4, margin + 2f, y + 64f, smallBoldPaint)
-        c.drawText(legal5, margin + 2f, y + 73f, smallBoldPaint)
-        c.drawText(legal6, margin + 2f, y + 82f, smallBoldPaint)
-        c.drawText(legal7, margin + 2f, y + 91f, smallBoldPaint)
+        val legalLines = if (isEs) {
+            listOf(
+                "TODAS LAS FACTURAS VENCIDAS ESTÁN SUJETAS A UN CARGO FINANCIERO",
+                "DEL 1 ½% MENSUAL (18% ANUAL).",
+                "AL FIRMAR ESTE CONTRATO, EL CLIENTE ACEPTA QUE SI NO SE RECIBE EL",
+                "PAGO POR LOS SERVICIOS PRESTADOS O SE REQUIEREN GESTIONES DE COBRO",
+                "PARA HACER CUMPLIR EL PAGO, EL CLIENTE SERÁ RESPONSABLE ANTE EL",
+                "CONTRATISTA POR TODOS LOS COSTOS Y HONORARIOS RAZONABLES DE",
+                "ABOGADO INCURRIDOS PARA HACER VALER SUS DERECHOS."
+            )
+        } else {
+            listOf(
+                "ALL PAST DUE INVOICES ARE SUBJECT TO A 1 ½% PER MONTH FINANCE",
+                "CHARGE. (18% PER ANNUM).",
+                "BY SIGNING THIS CONTRACT, CUSTOMER AGREES THAT IF PAYMENT IS NOT",
+                "RECEIVED FOR SERVICES RENDERED OR IF COLLECTION PROCEEDINGS ARE",
+                "NECESSARY TO ENFORCE PAYMENT, CUSTOMER SHALL BE LIABLE TO",
+                "CONTRACTOR AND/OR ASSIGNEES FOR ALL COSTS AND REASONABLE",
+                "ATTORNEY AS FEES INCURRED TO ENFORCE ITS RIGHTS."
+            )
+        }
+
+        c.drawText(legalLines[0], margin + 2f, y + 30f, smallBoldPaint)
+        c.drawText(legalLines[1], margin + 2f, y + 40f, smallBoldPaint)
+        c.drawText(legalLines[2], margin + 2f, y + 55f, smallBoldPaint)
+        c.drawText(legalLines[3], margin + 2f, y + 64f, smallBoldPaint)
+        c.drawText(legalLines[4], margin + 2f, y + 73f, smallBoldPaint)
+        c.drawText(legalLines[5], margin + 2f, y + 82f, smallBoldPaint)
+        c.drawText(legalLines[6], margin + 2f, y + 91f, smallBoldPaint)
 
         // Right: Totals Grid (4 rows)
         val totX = margin + legalW + 8f
@@ -388,9 +463,9 @@ object WorkOrderPdf {
         c.drawLine(totX + totLabelW, y, totX + totLabelW, y + footerH, borderPaint)
 
         val totalRows = listOf(
-            "TOTAL\nMATERIALS" to currency.format(data.totalMaterials),
-            "TOTAL\nLABOR" to currency.format(data.totalLabor),
-            "TAX" to if (data.taxAmount > 0.0) currency.format(data.taxAmount) else "—",
+            (if (isEs) "TOTAL\nMATERIALES" else "TOTAL\nMATERIALS") to currency.format(data.totalMaterials),
+            (if (isEs) "TOTAL\nM. DE OBRA" else "TOTAL\nLABOR") to currency.format(data.totalLabor),
+            (if (isEs) "IMPUESTO" else "TAX") to if (data.taxAmount > 0.0) currency.format(data.taxAmount) else "—",
             "TOTAL" to currency.format(data.grandTotal)
         )
         totalRows.forEachIndexed { idx, (lbl, valStr) ->
@@ -410,7 +485,8 @@ object WorkOrderPdf {
         y += footerH + 18f
 
         // ================= SIGNATURE LINE =================
-        c.drawText("CUSTOMER SIGNATURE:", margin, y, boldPaint)
+        val sigLabel = if (isEs) "FIRMA DEL CLIENTE:" else "CUSTOMER SIGNATURE:"
+        c.drawText(sigLabel, margin, y, boldPaint)
         val sigLineStartX = margin + 115f
         val sigLineEndX = margin + contentW - 125f
         c.drawLine(sigLineStartX, y, sigLineEndX, y, borderPaint)
@@ -420,10 +496,10 @@ object WorkOrderPdf {
             c.drawBitmap(sig, null, sigRect, null)
         }
 
-        c.drawText("DATE:", sigLineEndX + 8f, y, boldPaint)
-        c.drawLine(sigLineEndX + 38f, y, margin + contentW, y, borderPaint)
+        c.drawText(if (isEs) "FECHA:" else "DATE:", sigLineEndX + 8f, y, boldPaint)
+        c.drawLine(sigLineEndX + 42f, y, margin + contentW, y, borderPaint)
         if (data.signatureDate.isNotBlank()) {
-            c.drawText(data.signatureDate, sigLineEndX + 42f, y - 3f, boldPaint)
+            c.drawText(data.signatureDate, sigLineEndX + 46f, y - 3f, boldPaint)
         }
 
         doc.finishPage(page)
