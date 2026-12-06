@@ -967,6 +967,8 @@ fun ToolsScreen(
             val planScope = rememberCoroutineScope()
             var planType by remember { mutableStateOf("residential") }
             var planOutletsStr by remember { mutableStateOf("0") }
+            var planSwitchesStr by remember { mutableStateOf("0") }
+            var planPanelsStr by remember { mutableStateOf("0") }
             var planLightsStr by remember { mutableStateOf("0") }
             var planCircuitsStr by remember { mutableStateOf("0") }
             var planSqFtStr by remember { mutableStateOf("0") }
@@ -988,6 +990,8 @@ fun ToolsScreen(
                     val res = GeminiPlanAnalyzer.analyzePlanImage(path, mode)
                     isAnalyzingPlan = false
                     res.onSuccess { scanned ->
+                        planSwitchesStr = scanned.switches.toString()
+                        planPanelsStr = scanned.panels.toString()
                         planOutletsStr = scanned.outlets.toString()
                         planLightsStr = scanned.lights.toString()
                         planCircuitsStr = scanned.circuits.toString()
@@ -1052,6 +1056,8 @@ fun ToolsScreen(
             val nOutlets = (planOutletsStr.toIntOrNull() ?: 0).coerceAtLeast(0)
             val nLights = (planLightsStr.toIntOrNull() ?: 0).coerceAtLeast(0)
             val nCircuits = (planCircuitsStr.toIntOrNull() ?: 0).coerceAtLeast(0)
+            val nSwitches = (planSwitchesStr.toIntOrNull() ?: 0).coerceAtLeast(0)
+            val nPanels = (planPanelsStr.toIntOrNull() ?: 0).coerceAtLeast(0)
             val sqFtVal = (planSqFtStr.toDoubleOrNull() ?: 0.0).coerceAtLeast(0.0)
 
             val planFactor = when (planType) {
@@ -1059,8 +1065,8 @@ fun ToolsScreen(
                 "remodel" -> 1.25
                 else -> 1.0
             }
-            val estPlanHours = ((nOutlets * 0.45) + (nLights * 0.65) + (nCircuits * 2.25) + (sqFtVal / 450.0)) * planFactor
-            val estPlanMaterials = ((nOutlets * 18.0) + (nLights * 32.0) + (nCircuits * 95.0) + (sqFtVal * 0.35)) * planFactor
+           val estPlanHours = ((nOutlets * 0.45) + (nSwitches * 0.35) + (nLights * 0.65) + (nCircuits * 2.25) + (nPanels * 6.0) + (sqFtVal / 450.0)) * planFactor
+            val estPlanMaterials = ((nOutlets * 18.0) + (nSwitches * 14.0) + (nLights * 32.0) + (nCircuits * 95.0) + (nPanels * 380.0) + (sqFtVal * 0.35)) * planFactor
             val estPlanSubtotal = (estPlanHours * settings.hourlyOperatingCost) + estPlanMaterials
             val marginFrac = (settings.marginPercent / 100.0).coerceIn(0.0, 0.85)
             val estPlanQuotePrice = if (marginFrac < 1.0) estPlanSubtotal / (1.0 - marginFrac) else estPlanSubtotal
