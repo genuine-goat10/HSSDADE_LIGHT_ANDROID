@@ -358,11 +358,12 @@ object QuotePdf {
                     y = startNewPage()
                     xPhoto = marginX
                 }
-                val bmp = BitmapFactory.decodeFile(path)
+                val bmp = decodeSampledBitmap(path, 450, 300)
                 if (bmp != null) {
                     val rect = RectF(xPhoto, y, xPhoto + 150f, y + 100f)
                     canvas.drawBitmap(bmp, null, rect, null)
                     canvas.drawRect(rect, strokePaint)
+                    bmp.recycle()
                     xPhoto += 162f
                 }
             }
@@ -456,3 +457,21 @@ object QuotePdf {
         } catch (_: Exception) { }
     }
 }
+private fun decodeSampledBitmap(path: String, reqWidth: Int, reqHeight: Int): Bitmap? {
+        return try {
+            val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(path, opts)
+            var inSampleSize = 1
+            if (opts.outHeight > reqHeight || opts.outWidth > reqWidth) {
+                val halfH = opts.outHeight / 2
+                val halfW = opts.outWidth / 2
+                while ((halfH / inSampleSize) >= reqHeight && (halfW / inSampleSize) >= reqWidth) {
+                    inSampleSize *= 2
+                }
+            }
+            val decodeOpts = BitmapFactory.Options().apply { this.inSampleSize = inSampleSize }
+            BitmapFactory.decodeFile(path, decodeOpts)
+        } catch (_: Exception) {
+            null
+        }
+    }
