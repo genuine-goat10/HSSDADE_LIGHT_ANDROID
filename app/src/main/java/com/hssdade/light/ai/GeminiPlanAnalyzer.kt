@@ -24,7 +24,7 @@ data class PlanAnalysisResult(
 object GeminiPlanAnalyzer {
 
     // Pega aquí tu URL real de Cloudflare Worker
-    private const val WORKER_URL = "apexbid-plan-ai.juliojavier25-jjcl.workers.dev"
+    private const val WORKER_URL = "https://apexbid-plan-ai.juliojavier25-jjcl.workers.dev"
     private const val APP_SECRET = "ApexBid_2026_K9mP4vX7qR2wN8zL"
 
     suspend fun analyzePlanImage(imagePath: String, mode: String): Result<PlanAnalysisResult> =
