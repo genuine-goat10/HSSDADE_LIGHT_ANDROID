@@ -157,6 +157,7 @@ object QuotePdf {
             canvas.clipPath(clipPath)
             canvas.drawBitmap(logoBmp, null, destRect, null)
             canvas.restore()
+            logoBmp.recycle()
             textStartX = marginX + 66f
         }
 
