@@ -968,9 +968,9 @@ fun ToolsScreen(
             var planType by remember { mutableStateOf("residential") }
             var planOutletsStr by remember { mutableStateOf("0") }
             var planSwitchesStr by remember { mutableStateOf("0") }
-            var planPanelsStr by remember { mutableStateOf("0") }
             var planLightsStr by remember { mutableStateOf("0") }
             var planCircuitsStr by remember { mutableStateOf("0") }
+            var planPanelsStr by remember { mutableStateOf("0") }
             var planSqFtStr by remember { mutableStateOf("0") }
             var planPhotoPath by remember { mutableStateOf("") }
             var planScanSummaryEn by remember { mutableStateOf("") }
@@ -990,11 +990,11 @@ fun ToolsScreen(
                     val res = GeminiPlanAnalyzer.analyzePlanImage(path, mode)
                     isAnalyzingPlan = false
                     res.onSuccess { scanned ->
-                        planSwitchesStr = scanned.switches.toString()
-                        planPanelsStr = scanned.panels.toString()
                         planOutletsStr = scanned.outlets.toString()
+                        planSwitchesStr = scanned.switches.toString()
                         planLightsStr = scanned.lights.toString()
                         planCircuitsStr = scanned.circuits.toString()
+                        planPanelsStr = scanned.panels.toString()
                         planSqFtStr = scanned.sqFt.toString()
                         val confTag = scanned.confidence.uppercase(Locale.US)
                         planScanSummaryEn = "AI ($confTag): ${scanned.summaryEn}"
@@ -1054,9 +1054,9 @@ fun ToolsScreen(
             }
 
             val nOutlets = (planOutletsStr.toIntOrNull() ?: 0).coerceAtLeast(0)
+            val nSwitches = (planSwitchesStr.toIntOrNull() ?: 0).coerceAtLeast(0)
             val nLights = (planLightsStr.toIntOrNull() ?: 0).coerceAtLeast(0)
             val nCircuits = (planCircuitsStr.toIntOrNull() ?: 0).coerceAtLeast(0)
-            val nSwitches = (planSwitchesStr.toIntOrNull() ?: 0).coerceAtLeast(0)
             val nPanels = (planPanelsStr.toIntOrNull() ?: 0).coerceAtLeast(0)
             val sqFtVal = (planSqFtStr.toDoubleOrNull() ?: 0.0).coerceAtLeast(0.0)
 
@@ -1065,7 +1065,7 @@ fun ToolsScreen(
                 "remodel" -> 1.25
                 else -> 1.0
             }
-           val estPlanHours = ((nOutlets * 0.45) + (nSwitches * 0.35) + (nLights * 0.65) + (nCircuits * 2.25) + (nPanels * 6.0) + (sqFtVal / 450.0)) * planFactor
+            val estPlanHours = ((nOutlets * 0.45) + (nSwitches * 0.35) + (nLights * 0.65) + (nCircuits * 2.25) + (nPanels * 6.0) + (sqFtVal / 450.0)) * planFactor
             val estPlanMaterials = ((nOutlets * 18.0) + (nSwitches * 14.0) + (nLights * 32.0) + (nCircuits * 95.0) + (nPanels * 380.0) + (sqFtVal * 0.35)) * planFactor
             val estPlanSubtotal = (estPlanHours * settings.hourlyOperatingCost) + estPlanMaterials
             val marginFrac = (settings.marginPercent / 100.0).coerceIn(0.0, 0.85)
@@ -1105,8 +1105,8 @@ fun ToolsScreen(
                         Text(
                             tr(
                                 lang,
-                                "Unlock AI plan take-off: select or snap a blueprint image and let Gemini Vision estimate outlets, lights, circuits, area & price.",
-                                "Activa el Plan Pro para elegir o fotografiar un plano y que Gemini Vision estime tomas, luces, circuitos, área y presupuesto."
+                                "Unlock AI plan take-off: select or snap a blueprint image and let Gemini Vision estimate outlets, switches, lights, circuits, panels, area & price.",
+                                "Activa el Plan Pro para elegir o fotografiar un plano y que Gemini Vision estime tomas, switches, luces, circuitos, paneles, área y presupuesto."
                             ),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -1187,8 +1187,10 @@ fun ToolsScreen(
                                         onClick = {
                                             planPhotoPath = ""
                                             planOutletsStr = "0"
+                                            planSwitchesStr = "0"
                                             planLightsStr = "0"
                                             planCircuitsStr = "0"
+                                            planPanelsStr = "0"
                                             planSqFtStr = "0"
                                             planScanSummaryEn = ""
                                             planScanSummaryEs = ""
@@ -1330,6 +1332,49 @@ fun ToolsScreen(
                                         }
                                     }
 
+                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        Surface(
+                                            color = MaterialTheme.colorScheme.surface,
+                                            shape = RoundedCornerShape(8.dp),
+                                            modifier = Modifier.weight(1f)
+                                        ) {
+                                            Column(Modifier.padding(6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                                                Text(tr(lang, "Switches", "Interruptores"), style = MaterialTheme.typography.labelSmall)
+                                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                                    IconButton(
+                                                        onClick = { planSwitchesStr = (nSwitches - 1).coerceAtLeast(0).toString() },
+                                                        modifier = Modifier.size(24.dp)
+                                                    ) { Icon(Icons.Filled.Remove, contentDescription = null, modifier = Modifier.size(14.dp)) }
+                                                    Text("$nSwitches", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodySmall)
+                                                    IconButton(
+                                                        onClick = { planSwitchesStr = (nSwitches + 1).coerceAtMost(150).toString() },
+                                                        modifier = Modifier.size(24.dp)
+                                                    ) { Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(14.dp)) }
+                                                }
+                                            }
+                                        }
+                                        Surface(
+                                            color = MaterialTheme.colorScheme.surface,
+                                            shape = RoundedCornerShape(8.dp),
+                                            modifier = Modifier.weight(1f)
+                                        ) {
+                                            Column(Modifier.padding(6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                                                Text(tr(lang, "Panels", "Paneles"), style = MaterialTheme.typography.labelSmall)
+                                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                                    IconButton(
+                                                        onClick = { planPanelsStr = (nPanels - 1).coerceAtLeast(0).toString() },
+                                                        modifier = Modifier.size(24.dp)
+                                                    ) { Icon(Icons.Filled.Remove, contentDescription = null, modifier = Modifier.size(14.dp)) }
+                                                    Text("$nPanels", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodySmall)
+                                                    IconButton(
+                                                        onClick = { planPanelsStr = (nPanels + 1).coerceAtMost(10).toString() },
+                                                        modifier = Modifier.size(24.dp)
+                                                    ) { Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(14.dp)) }
+                                                }
+                                            }
+                                        }
+                                    }
+
                                     Row(verticalAlignment = Alignment.CenterVertically) {
                                         Checkbox(
                                             checked = includeEstMaterials,
@@ -1411,8 +1456,10 @@ fun ToolsScreen(
                                             val commCircuits = (nCircuits - commBreakers).coerceAtLeast(1)
                                             addServiceUnits(dedicatedId, commCircuits)
                                             addServiceUnits(breakerId ?: dedicatedId, commBreakers)
-                                            val panelId = pickCatalogId("subpanel", "panel")
-                                            addServiceUnits(panelId, 1)
+                                            if (nPanels == 0) {
+                                                val panelId = pickCatalogId("subpanel", "panel")
+                                                addServiceUnits(panelId, 1)
+                                            }
                                         } else if (planType == "remodel" && nCircuits >= 4) {
                                             val extraBreakers = (nCircuits / 3).coerceAtLeast(1)
                                             addServiceUnits(dedicatedId, (nCircuits - extraBreakers).coerceAtLeast(1))
@@ -1422,15 +1469,25 @@ fun ToolsScreen(
                                         }
                                     }
 
+                                    if (nSwitches > 0) {
+                                        val switchId = pickCatalogId("switch", "dimmer", "interruptor", "apagador")
+                                        addServiceUnits(switchId, nSwitches)
+                                    }
+
+                                    if (nPanels > 0) {
+                                        val panelId = pickCatalogId("panel upgrade", "subpanel", "panel", "tablero")
+                                        addServiceUnits(panelId, nPanels)
+                                    }
+
                                     val autoSelectedList = ServiceCatalog.all.mapNotNull { svc ->
                                         val c = autoQtyMap[svc.id] ?: 0
                                         if (c > 0) svc to c else null
                                     }
 
                                     val summaryText = if (lang == "es") {
-                                        "Plano IA ($planType): $nOutlets tomas, $nLights luces/vent., $nCircuits circuitos, ${sqFtVal.toInt()} pies² (~${formatQuarterHoursLabel(estPlanHours)}h)"
+                                        "Plano IA ($planType): $nOutlets tomas, $nSwitches switches, $nLights luces/vent., $nCircuits circuitos, $nPanels paneles, ${sqFtVal.toInt()} pies² (~${formatQuarterHoursLabel(estPlanHours)}h)"
                                     } else {
-                                        "AI plan ($planType): $nOutlets outlets, $nLights lights/fans, $nCircuits circuits, ${sqFtVal.toInt()} sq ft (~${formatQuarterHoursLabel(estPlanHours)}h)"
+                                        "AI plan ($planType): $nOutlets outlets, $nSwitches switches, $nLights lights/fans, $nCircuits circuits, $nPanels panels, ${sqFtVal.toInt()} sq ft (~${formatQuarterHoursLabel(estPlanHours)}h)"
                                     }
                                     val templateClause = if (includeTemplateTerms) {
                                         val days = ProPlanManager.getValidityDays(context)
