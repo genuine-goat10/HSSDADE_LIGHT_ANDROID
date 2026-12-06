@@ -223,7 +223,7 @@ object QuotePdf {
         y += 32f
 
         val lineItemsMap = extractLineItemsMapFromObservations(quote.observations)
-        val serviceParts = quote.serviceName.split(" / ").filter { it.isNotBlank() }
+        val serviceParts = splitServiceEntries(quote.serviceName)
         val extraMat = extractExtraMaterialsFromObservations(quote.observations)
         val netServiceBudget = (quote.total - extraMat - taxOrPermitAmount).coerceAtLeast(0.0)
         val mappedValues = lineItemsMap.values.toList()
@@ -333,12 +333,16 @@ object QuotePdf {
             if (y + 32f > bottomLimit) y = startNewPage()
             canvas.drawText(if (isEs) "NOTAS Y CONDICIONES" else "NOTES & TERMS", marginX, y, sectionPaint)
             y += 14f
-            wrapText(cleanNotes, mutedPaint, contentWidth).forEach { ln ->
-                if (y + 13f > bottomLimit) {
-                    y = startNewPage()
+            cleanNotes.lines().forEach { paragraph ->
+                val trimmed = paragraph.trim()
+                val pLines = if (trimmed.isEmpty()) listOf("") else wrapText(trimmed, mutedPaint, contentWidth)
+                pLines.forEach { ln ->
+                    if (y + 13f > bottomLimit) {
+                        y = startNewPage()
+                    }
+                    canvas.drawText(ln, marginX, y, mutedPaint)
+                    y += 13f
                 }
-                canvas.drawText(ln, marginX, y, mutedPaint)
-                y += 13f
             }
             y += 10f
         }
@@ -475,4 +479,27 @@ private fun decodeSampledBitmap(path: String, reqWidth: Int, reqHeight: Int): Bi
         } catch (_: Exception) {
             null
         }
+    }
+private fun splitServiceEntries(raw: String): List<String> {
+        val tokens = raw.split(" / ").map { it.trim() }.filter { it.isNotBlank() }
+        if (!raw.contains("|")) return tokens
+        val merged = mutableListOf<String>()
+        var i = 0
+        while (i < tokens.size) {
+            val cur = tokens[i]
+            if (cur.contains("|")) {
+                merged.add(cur)
+                i++
+            } else if (i + 1 < tokens.size && tokens[i + 1].contains("|")) {
+                merged.add("$cur / ${tokens[i + 1]}")
+                i += 2
+            } else if (merged.isNotEmpty()) {
+                merged[merged.lastIndex] = "${merged.last()} / $cur"
+                i++
+            } else {
+                merged.add(cur)
+                i++
+            }
+        }
+        return merged
     }
