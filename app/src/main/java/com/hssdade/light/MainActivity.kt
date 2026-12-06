@@ -1208,50 +1208,11 @@ private fun buildSmartDescriptions(
     )
 
     if (selectedServicesWithQty.isNotEmpty()) {
-        val categories = selectedServicesWithQty.map { it.first.category }.distinct()
-        val esItems = selectedServicesWithQty.joinToString("\n") { (svc, q) ->
-            val prefix = if (q > 1) "(x$q) " else ""
-            "• $prefix${svc.nameEs}."
-        }
-        val enItems = selectedServicesWithQty.joinToString("\n") { (svc, q) ->
-            val prefix = if (q > 1) "(x$q) " else ""
-            "• $prefix${svc.nameEn}."
-        }
-
-        val technicalDetailsEn = mutableListOf<String>()
-        val technicalDetailsEs = mutableListOf<String>()
-
-        if (categories.any { it.contains("Paneles", ignoreCase = true) }) {
-            technicalDetailsEn.add("Includes load balancing, proper torque verification on busbars/lugs, circuit labeling, and grounding/bonding inspection.")
-            technicalDetailsEs.add("Incluye balanceo de cargas, verificación de torque en barras y terminales, rotulación de circuitos e inspección de puesta a tierra.")
-        }
-        if (categories.any { it.contains("Circuitos", ignoreCase = true) }) {
-            technicalDetailsEn.add("Includes dedicated home-run wiring sizing per amperage load, proper conduit/box/disconnect mounting, and overcurrent protection.")
-            technicalDetailsEs.add("Incluye calibre de conductor dedicado según amperaje de carga, fijación de canalización/cajas/desconectador y protección contra sobrecorriente.")
-        }
-        if (categories.any { it.contains("Iluminación", ignoreCase = true) }) {
-            technicalDetailsEn.add("Includes structural box support check, clean ceiling/wall cutouts, switch control integration, and operational dimming/balance test.")
-            technicalDetailsEs.add("Incluye revisión de soporte estructural en caja, cortes limpios, integración con interruptores y prueba de funcionamiento.")
-        }
-        if (categories.any { it.contains("Receptáculos", ignoreCase = true) }) {
-            technicalDetailsEn.add("Includes polarity check, GFCI/AFCI trip testing where required by code, and secure device trim alignment.")
-            technicalDetailsEs.add("Incluye verificación de polaridad, prueba de disparo GFCI/AFCI donde exige el código y nivelación de placas.")
-        }
-
-        val detailBlockEn = if (technicalDetailsEn.isNotEmpty()) "\n" + technicalDetailsEn.joinToString(" ") else ""
-        val detailBlockEs = if (technicalDetailsEs.isNotEmpty()) "\n" + technicalDetailsEs.joinToString(" ") else ""
-        val cleanNotes = stripFinancialTags(notes)
-        val noteEn = if (cleanNotes.isNotBlank()) "\nJob Note: $cleanNotes." else ""
-        val noteEs = if (cleanNotes.isNotBlank()) "\nNota técnica: $cleanNotes." else ""
-
-        val fullEn = "General Scope of Electrical Work:\n" +
-            "Supply of UL-listed electrical materials and professional installation/service for:\n$enItems$detailBlockEn\n" +
-            "All work will be performed in strict compliance with the National Electrical Code (NEC), including final voltage, continuity, and safety verification.$noteEn"
-
-        val fullEs = "Descripción General del Trabajo Eléctrico:\n" +
-            "Suministro de materiales certificados UL e instalación/servicio profesional de:\n$esItems$detailBlockEs\n" +
-            "Todo el trabajo se ejecutará conforme al Código Eléctrico Nacional (NEC), incluyendo pruebas finales de voltaje, continuidad y seguridad.$noteEs"
-
+        val (fullEs, fullEn) = com.hssdade.light.ai.SmartScopeAssistant.enhanceScopeOfWork(
+            selectedServices = selectedServicesWithQty,
+            roughNotesEs = "",
+            roughNotesEn = ""
+        )
         return fullEs to fullEn
     }
 
