@@ -12,6 +12,7 @@ import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
 import androidx.core.content.FileProvider
+import com.hssdade.light.AppFileStorage
 import com.hssdade.light.data.AppointmentEntity
 import com.hssdade.light.data.QuoteEntity
 import java.io.File
@@ -197,22 +198,13 @@ object BusinessReportPdf {
         FileOutputStream(outFile).use { doc.writeTo(it) }
         doc.close()
 
-        try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                val values = ContentValues().apply {
-                    put(MediaStore.Downloads.DISPLAY_NAME, fileName)
-                    put(MediaStore.Downloads.MIME_TYPE, "application/pdf")
-                    put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS)
-                }
-                val resolver = context.contentResolver
-                val itemUri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
-                if (itemUri != null) {
-                    resolver.openOutputStream(itemUri)?.use { out ->
-                        outFile.inputStream().use { it.copyTo(out) }
-                    }
-                }
-            }
-        } catch (_: Exception) { }
+        AppFileStorage.saveFileToApexBidFolder(
+            context = context,
+            sourceFile = outFile,
+            fileName = fileName,
+            mimeType = "application/pdf",
+            subFolder = "Reports"
+        )
 
         val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", outFile)
         return QuotePdf.GeneratedPdf(fileName, uri)

@@ -16,6 +16,7 @@ import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
 import androidx.core.content.FileProvider
+import com.hssdade.light.AppFileStorage
 import com.hssdade.light.ProPlanManager
 import com.hssdade.light.data.QuoteEntity
 import com.hssdade.light.extractExtraMaterialsFromObservations
@@ -420,7 +421,8 @@ object QuotePdf {
         FileOutputStream(outFile).use { doc.writeTo(it) }
         doc.close()
 
-        saveCopyToDownloads(context, outFile, fileName)
+        val subFolder = if (isInvoice) "Invoices" else "Quotes"
+        AppFileStorage.saveFileToApexBidFolder(context, outFile, fileName, "application/pdf", subFolder)
         val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", outFile)
         return GeneratedPdf(fileName, uri)
     }

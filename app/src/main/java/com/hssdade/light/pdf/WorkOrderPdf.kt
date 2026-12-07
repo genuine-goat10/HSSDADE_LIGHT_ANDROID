@@ -9,6 +9,7 @@ import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
 import androidx.core.content.FileProvider
+import com.hssdade.light.AppFileStorage
 import java.io.File
 import java.io.FileOutputStream
 import java.text.NumberFormat
@@ -511,7 +512,13 @@ object WorkOrderPdf {
         FileOutputStream(cacheFile).use { out -> doc.writeTo(out) }
         doc.close()
 
-        val downloadsUri = saveCopyToDownloads(context, cacheFile, fileName)
+        val downloadsUri = AppFileStorage.saveFileToApexBidFolder(
+            context = context,
+            sourceFile = cacheFile,
+            fileName = fileName,
+            mimeType = "application/pdf",
+            subFolder = "WorkOrders"
+        )
         val providerUri = try {
             FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", cacheFile)
         } catch (_: Exception) {
