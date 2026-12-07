@@ -202,7 +202,11 @@ fun ToolsScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(
+                            modifier = Modifier.weight(1f).padding(end = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
                             Icon(Icons.Filled.ReceiptLong, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                             Text(
                                 tr(lang, "Work Order / Time & Material", "Orden de Trabajo / Tiempo y Materiales"),
@@ -216,6 +220,8 @@ fun ToolsScreen(
                         ) {
                             Text(
                                 text = if (proPreviewUnlocked) tr(lang, "PRO UNLOCKED", "PRO ACTIVO") else "PRO",
+                                maxLines = 1,
+                                softWrap = false,
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.Bold,
                                 color = if (proPreviewUnlocked) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.primary,
@@ -275,7 +281,11 @@ fun ToolsScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(
+                            modifier = Modifier.weight(1f).padding(end = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
                             Icon(Icons.Filled.Cable, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                             Text(
                                 tr(lang, "Conduit Fill & Max Wire Table", "Llenado de Tubería y Máx. Cables"),
@@ -289,6 +299,8 @@ fun ToolsScreen(
                         ) {
                             Text(
                                 tr(lang, "CORE", "BASE"),
+                                maxLines = 1,
+                                softWrap = false,
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.Bold,
                                 modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
@@ -325,7 +337,11 @@ fun ToolsScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(
+                            modifier = Modifier.weight(1f).padding(end = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
                             Icon(Icons.Filled.Bolt, contentDescription = null, tint = MaterialTheme.colorScheme.secondary)
                             Text(
                                 tr(lang, "Voltage Drop Check (1-Ph)", "Caída de Voltaje (Monofásico)"),
@@ -339,6 +355,8 @@ fun ToolsScreen(
                         ) {
                             Text(
                                 text = "${"%.2f".format(Locale.US, voltageDropPct)}% (${"%.1f".format(Locale.US, voltageDropVolts)}V)",
+                                maxLines = 1,
+                                softWrap = false,
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.Bold,
                                 color = if (isDropGood) MaterialTheme.colorScheme.secondary else Color(0xFFE65100),
@@ -416,7 +434,11 @@ fun ToolsScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(
+                            modifier = Modifier.weight(1f).padding(end = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
                             Icon(Icons.Filled.SettingsInputComponent, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
                             Text(
                                 tr(lang, "Mixed-Gauge Conduit Fill", "Llenado Tubería Cables Mezclados"),
@@ -430,6 +452,8 @@ fun ToolsScreen(
                         ) {
                             Text(
                                 text = if (proPreviewUnlocked) tr(lang, "PRO UNLOCKED", "PRO ACTIVO") else "PRO",
+                                maxLines = 1,
+                                softWrap = false,
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.Bold,
                                 color = if (proPreviewUnlocked) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.primary,
@@ -609,7 +633,11 @@ fun ToolsScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(
+                            modifier = Modifier.weight(1f).padding(end = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
                             Icon(Icons.Filled.WorkspacePremium, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                             Text(
                                 if (proPreviewUnlocked) tr(lang, "ApexBid Pro · Active", "Plan Pro · Activo")
@@ -645,7 +673,11 @@ fun ToolsScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(
+                            modifier = Modifier.weight(1f).padding(end = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
                             Icon(Icons.Filled.PictureAsPdf, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                             Text(
                                 tr(lang, "Commercial & Custom PDF Templates", "Plantillas PDF Comerciales / Personalizadas"),
@@ -659,6 +691,8 @@ fun ToolsScreen(
                         ) {
                             Text(
                                 text = if (proPreviewUnlocked) tr(lang, "PRO UNLOCKED", "PRO ACTIVO") else "PRO",
+                                maxLines = 1,
+                                softWrap = false,
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.Bold,
                                 color = if (proPreviewUnlocked) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.primary,
@@ -855,7 +889,11 @@ fun ToolsScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(
+                            modifier = Modifier.weight(1f).padding(end = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
                             Icon(Icons.Filled.Analytics, contentDescription = null, tint = MaterialTheme.colorScheme.secondary)
                             Text(
                                 tr(lang, "Advanced Profitability Report", "Reporte Avanzado de Rentabilidad"),
@@ -869,6 +907,8 @@ fun ToolsScreen(
                         ) {
                             Text(
                                 text = if (proPreviewUnlocked) tr(lang, "PRO UNLOCKED", "PRO ACTIVO") else "PRO",
+                                maxLines = 1,
+                                softWrap = false,
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.Bold,
                                 color = if (proPreviewUnlocked) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.primary,
@@ -1079,7 +1119,11 @@ fun ToolsScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(
+                            modifier = Modifier.weight(1f).padding(end = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
                             Icon(Icons.Filled.Architecture, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                             Text(
                                 tr(lang, "Auto Plan Image Estimator", "Estimador Automático por Plano"),
@@ -1093,6 +1137,8 @@ fun ToolsScreen(
                         ) {
                             Text(
                                 text = if (proPreviewUnlocked) tr(lang, "PRO UNLOCKED", "PRO ACTIVO") else "PRO",
+                                maxLines = 1,
+                                softWrap = false,
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.Bold,
                                 color = if (proPreviewUnlocked) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.primary,

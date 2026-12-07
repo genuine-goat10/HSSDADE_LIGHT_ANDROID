@@ -544,7 +544,7 @@ fun ApexBidApp(
 ) {
     val context = LocalContext.current
     val configuration = LocalConfiguration.current
-    val isTabletLandscape = configuration.screenWidthDp >= 600
+    val isTabletLandscape = configuration.smallestScreenWidthDp >= 600
 
     var tab by remember { mutableStateOf(if (initialSharedMessage.isNotBlank()) 1 else 0) }
     var showMoreSheet by remember { mutableStateOf(false) }
@@ -989,16 +989,21 @@ fun ApexBidApp(
                             }
                         }
                     ) {
-                        navItems.forEach { (label, icon, index) ->
-                            NavigationRailItem(
-                                selected = tab == index,
-                                onClick = {
-                                    if (index != 2) editingQuote = null
-                                    tab = index
-                                },
-                                icon = { Icon(icon, contentDescription = label) },
-                                label = { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis) }
-                            )
+                        Column(
+                            modifier = Modifier.verticalScroll(rememberScrollState()),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            navItems.forEach { (label, icon, index) ->
+                                NavigationRailItem(
+                                    selected = tab == index,
+                                    onClick = {
+                                        if (index != 2) editingQuote = null
+                                        tab = index
+                                    },
+                                    icon = { Icon(icon, contentDescription = label) },
+                                    label = { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                                )
+                            }
                         }
                     }
                     VerticalDivider()
