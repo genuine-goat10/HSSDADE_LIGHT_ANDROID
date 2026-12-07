@@ -40,6 +40,7 @@ import com.hssdade.light.pdf.WorkOrderSheetDialog
 import kotlinx.coroutines.launch
 import java.io.File
 import java.text.NumberFormat
+import java.util.Calendar
 import java.util.Locale
 
 @Composable
@@ -859,27 +860,75 @@ fun ToolsScreen(
                 }
             }
 
-            // Pro Feature #2: Advanced Profitability Report
+            // Pro Feature #2: Advanced Profitability & Crew Earnings Report
             val money = remember { NumberFormat.getCurrencyInstance(Locale.US) }
-            val billedQuotes = remember(quotes) { quotes.filter { it.status == "Facturada" } }
-            val approvedQuotes = remember(quotes) { quotes.filter { it.status == "Aprobada" } }
-            val grossRevenue = remember(billedQuotes, approvedQuotes) {
-                val billedSum = billedQuotes.sumOf { it.total }
-                if (billedSum > 0.0) billedSum else approvedQuotes.sumOf { it.total }
+            var profitPeriod by remember { mutableStateOf("ytd") } // "month", "ytd", "all"
+
+            val periodStartMillis = remember(profitPeriod) {
+                val cal = Calendar.getInstance().apply {
+                    set(Calendar.HOUR_OF_DAY, 0)
+                    set(Calendar.MINUTE, 0)
+                    set(Calendar.SECOND, 0)
+                    set(Calendar.MILLISECOND, 0)
+                }
+                when (profitPeriod) {
+                    "month" -> {
+                        cal.set(Calendar.DAY_OF_MONTH, 1)
+                        cal.timeInMillis
+                    }
+                    "ytd" -> {
+                        cal.set(Calendar.DAY_OF_YEAR, 1)
+                        cal.timeInMillis
+                    }
+                    else -> 0L
+                }
             }
-            val estOperatingCost = remember(grossRevenue, settings) {
-                val marginRatio = (settings.marginPercent / 100.0).coerceIn(0.0, 0.85)
+
+            val periodQuotes = remember(quotes, periodStartMillis) {
+                if (periodStartMillis == 0L) quotes else quotes.filter { it.createdAt >= periodStartMillis }
+            }
+            val billedQuotes = remember(periodQuotes) { periodQuotes.filter { it.status == "Facturada" } }
+            val approvedQuotes = remember(periodQuotes) { periodQuotes.filter { it.status == "Aprobada" } }
+            val sourceQuotes = remember(billedQuotes, approvedQuotes) {
+                if (billedQuotes.isNotEmpty()) billedQuotes else approvedQuotes
+            }
+            val grossRevenue = remember(sourceQuotes) { sourceQuotes.sumOf { it.total } }
+            val marginRatio = (settings.marginPercent / 100.0).coerceIn(0.0, 0.85)
+            val estOperatingCost = remember(grossRevenue, marginRatio) {
                 grossRevenue * (1.0 - marginRatio)
             }
             val estNetProfit = remember(grossRevenue, estOperatingCost) {
                 (grossRevenue - estOperatingCost).coerceAtLeast(0.0)
             }
-            val avgTicket = remember(billedQuotes, approvedQuotes) {
-                val sourceList = if (billedQuotes.isNotEmpty()) billedQuotes else approvedQuotes
-                if (sourceList.isNotEmpty()) sourceList.sumOf { it.total } / sourceList.size else 0.0
+            val avgTicket = remember(sourceQuotes) {
+                if (sourceQuotes.isNotEmpty()) sourceQuotes.sumOf { it.total } / sourceQuotes.size else 0.0
             }
-            val completedApptsCount = remember(appointments) {
-                appointments.count { it.status == "Completada" }
+            val totalEstHours = remember(sourceQuotes, settings, marginRatio) {
+                sourceQuotes.sumOf { q ->
+                    val lineItems = extractLineItemsMapFromObservations(q.observations)
+                    if (lineItems.isNotEmpty()) {
+                        lineItems.values.sumOf { (it[0] * it[1]) * q.quantity }
+                    } else {
+                        val taxAmt = extractTaxOrPermitsFromObservations(q.observations)
+                        val extraMat = extractExtraMaterialsFromObservations(q.observations)
+                        val estCost = (q.total - taxAmt).coerceAtLeast(0.0) * (1.0 - marginRatio)
+                        val laborPool = (estCost - extraMat).coerceAtLeast(0.0)
+                        if (settings.hourlyOperatingCost > 0.0) laborPool / settings.hourlyOperatingCost else 0.0
+                    }
+                }
+            }
+            val estLeadEarnings = remember(totalEstHours, settings) {
+                totalEstHours * settings.electricianHourly
+            }
+            val estHelperEarnings = remember(totalEstHours, settings) {
+                totalEstHours * settings.helperHourly
+            }
+            val estOverheadAndReserve = remember(totalEstHours, settings) {
+                val baseCrew = settings.electricianHourly + settings.helperHourly
+                totalEstHours * ((baseCrew * (settings.reservePercent / 100.0)) + settings.overheadHourly)
+            }
+            val completedApptsCount = remember(appointments, periodStartMillis) {
+                appointments.count { it.status == "Completada" && (periodStartMillis == 0L || it.scheduledAt >= periodStartMillis) }
             }
 
             Card(Modifier.fillMaxWidth()) {
@@ -896,7 +945,7 @@ fun ToolsScreen(
                         ) {
                             Icon(Icons.Filled.Analytics, contentDescription = null, tint = MaterialTheme.colorScheme.secondary)
                             Text(
-                                tr(lang, "Advanced Profitability Report", "Reporte Avanzado de Rentabilidad"),
+                                tr(lang, "Advanced Profitability & Crew Report", "Rentabilidad y Ganancias del Equipo"),
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.Bold
                             )
@@ -921,13 +970,32 @@ fun ToolsScreen(
                         Text(
                             tr(
                                 lang,
-                                "Unlock net profit estimation, operating cost breakdown, and average job ticket insights.",
-                                "Activa el Plan Pro para ver estimación de ganancia neta, costos operativos y ticket promedio por trabajo."
+                                "Unlock net profit estimation, operating cost breakdown, and Lead Electrician / Helper estimated earnings for tax & owner reference.",
+                                "Activa el Plan Pro para ver ganancia neta, costos operativos y estimado de ganancias del Técnico Principal y Ayudante para control interno y taxes."
                             ),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     } else {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            listOf(
+                                "month" to tr(lang, "This Month", "Este Mes"),
+                                "ytd" to tr(lang, "Year to Date (Tax)", "Año Actual (Taxes)"),
+                                "all" to tr(lang, "All Time", "Todo")
+                            ).forEach { (id, label) ->
+                                FilterChip(
+                                    selected = profitPeriod == id,
+                                    onClick = { profitPeriod = id },
+                                    label = { Text(label, style = MaterialTheme.typography.labelSmall) }
+                                )
+                            }
+                        }
+
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Surface(
                                 color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
@@ -969,27 +1037,94 @@ fun ToolsScreen(
                             }
                         }
 
+                        // Crew Estimated Earnings (Lead Electrician & Helper)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Surface(
+                                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+                                shape = RoundedCornerShape(8.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Column(Modifier.padding(10.dp)) {
+                                    Text(
+                                        tr(lang, "Lead Electrician", "Técnico Principal"),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Text(
+                                        money.format(estLeadEarnings),
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                    Text(
+                                        "${formatQuarterHoursLabel(totalEstHours)}h × ${money.format(settings.electricianHourly)}/h",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                            Surface(
+                                color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.45f),
+                                shape = RoundedCornerShape(8.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Column(Modifier.padding(10.dp)) {
+                                    Text(
+                                        tr(lang, "Helper", "Ayudante"),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Text(
+                                        money.format(estHelperEarnings),
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.secondary
+                                    )
+                                    Text(
+                                        "${formatQuarterHoursLabel(totalEstHours)}h × ${money.format(settings.helperHourly)}/h",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+
                         Text(
                             text = tr(
                                 lang,
-                                "Revenue basis: ${money.format(grossRevenue)} · Avg job: ${money.format(avgTicket)} · Completed visits: $completedApptsCount/${appointments.size}",
-                                "Base ingresos: ${money.format(grossRevenue)} · Ticket prom.: ${money.format(avgTicket)} · Citas completadas: $completedApptsCount/${appointments.size}"
+                                "Revenue basis: ${money.format(grossRevenue)} · Avg job: ${money.format(avgTicket)} · Reserve/Overhead: ${money.format(estOverheadAndReserve)} · Completed visits: $completedApptsCount",
+                                "Base ingresos: ${money.format(grossRevenue)} · Ticket prom.: ${money.format(avgTicket)} · Provisión/Gastos: ${money.format(estOverheadAndReserve)} · Citas completadas: $completedApptsCount"
                             ),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
 
+                        Text(
+                            text = tr(
+                                lang,
+                                "Internal estimate based on configured hourly rates — for owner reference only, not official payroll or tax advice.",
+                                "Estimado interno según tarifas configuradas — solo referencia para el propietario, no sustituye nómina ni asesoría fiscal."
+                            ),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+
                         OutlinedButton(
                             onClick = {
+                                val periodTag = when (profitPeriod) {
+                                    "month" -> tr(lang, "This Month", "Este Mes")
+                                    "ytd" -> tr(lang, "Year to Date", "Año Actual")
+                                    else -> tr(lang, "All Time", "Todo")
+                                }
                                 val reportText = if (lang == "es") {
-                                    "Reporte de Rentabilidad (${settings.brandName}): Base ingresos ${money.format(grossRevenue)} | Costo est. ${money.format(estOperatingCost)} | Ganancia neta est. ${money.format(estNetProfit)} | Ticket prom. ${money.format(avgTicket)} | Citas completadas $completedApptsCount/${appointments.size}."
+                                    "Reporte de Rentabilidad y Equipo (${settings.brandName} · $periodTag): Ingresos ${money.format(grossRevenue)} | Horas est. ${formatQuarterHoursLabel(totalEstHours)}h | Técnico Principal ${money.format(estLeadEarnings)} | Ayudante ${money.format(estHelperEarnings)} | Provisión/Gastos ${money.format(estOverheadAndReserve)} | Ganancia neta est. ${money.format(estNetProfit)} | Ticket prom. ${money.format(avgTicket)}."
                                 } else {
-                                    "Profitability Report (${settings.brandName}): Revenue basis ${money.format(grossRevenue)} | Est. cost ${money.format(estOperatingCost)} | Est. net profit ${money.format(estNetProfit)} | Avg job ${money.format(avgTicket)} | Completed visits $completedApptsCount/${appointments.size}."
+                                    "Profitability & Crew Report (${settings.brandName} · $periodTag): Revenue ${money.format(grossRevenue)} | Est. Hours ${formatQuarterHoursLabel(totalEstHours)}h | Lead Electrician ${money.format(estLeadEarnings)} | Helper ${money.format(estHelperEarnings)} | Reserve/Overhead ${money.format(estOverheadAndReserve)} | Est. Net Profit ${money.format(estNetProfit)} | Avg job ${money.format(avgTicket)}."
                                 }
                                 clipboard.setText(AnnotatedString(reportText))
                                 Toast.makeText(
                                     context,
-                                    tr(lang, "Profitability summary copied", "Resumen de rentabilidad copiado"),
+                                    tr(lang, "Profitability & crew summary copied", "Resumen de rentabilidad y equipo copiado"),
                                     Toast.LENGTH_SHORT
                                 ).show()
                             },
@@ -997,7 +1132,7 @@ fun ToolsScreen(
                         ) {
                             Icon(Icons.Filled.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text(tr(lang, "Copy Profitability Summary", "Copiar Resumen de Rentabilidad"))
+                            Text(tr(lang, "Copy Profitability & Crew Summary", "Copiar Resumen de Rentabilidad y Equipo"))
                         }
                     }
                 }
