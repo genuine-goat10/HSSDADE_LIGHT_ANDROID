@@ -1127,12 +1127,20 @@ fun ApexBidApp(
                             updated.save(context)
                             Toast.makeText(context, tr(updated.languageCode, "Settings saved", "Configuración guardada"), Toast.LENGTH_SHORT).show()
                         },
-                        onExportBackup = { uri ->
+                        onExportBackup = { _ ->
                             scope.launch {
                                 try {
-                                    exportDatabaseJson(context, db, uri)
+                                    val savedName = exportDatabaseJsonToApexBidFolder(context, db)
                                     AppointmentReminderManager.markBackupCompleted(context)
-                                    Toast.makeText(context, tr(lang, "Backup exported", "Respaldo exportado correctamente"), Toast.LENGTH_LONG).show()
+                                    Toast.makeText(
+                                        context,
+                                        tr(
+                                            lang,
+                                            "Backup saved in Documents/ApexBid/Backups/$savedName",
+                                            "Respaldo guardado en Documentos/ApexBid/Backups/$savedName"
+                                        ),
+                                        Toast.LENGTH_LONG
+                                    ).show()
                                 } catch (e: Exception) {
                                     Toast.makeText(context, "Error: ${e.message}", Toast.LENGTH_LONG).show()
                                 }
@@ -1899,6 +1907,59 @@ private suspend fun exportDatabaseJson(context: Context, db: AppDatabase, uri: U
     context.contentResolver.openOutputStream(uri)?.use { out ->
         out.write(root.toString(2).toByteArray(Charsets.UTF_8))
     } ?: throw IllegalStateException("Could not open destination file")
+}
+
+private suspend fun exportDatabaseJsonToApexBidFolder(context: Context, db: AppDatabase): String = withContext(Dispatchers.IO) {
+    val clients = db.clientDao().getAllOnce()
+    val quotes = db.quoteDao().getAllOnce()
+    val appointments = db.appointmentDao().getAllOnce()
+
+    val root = JSONObject()
+    root.put("app", "ApexBid")
+    root.put("exportedAt", System.currentTimeMillis())
+
+    val clientsArr = JSONArray()
+    clients.forEach { c ->
+        clientsArr.put(JSONObject().apply {
+            put("name", c.name); put("phone", c.phone); put("email", c.email); put("address", c.address)
+        })
+    }
+    root.put("clients", clientsArr)
+
+    val quotesArr = JSONArray()
+    quotes.forEach { q ->
+        quotesArr.put(JSONObject().apply {
+            put("clientName", q.clientName); put("clientPhone", q.clientPhone); put("clientEmail", q.clientEmail)
+            put("clientAddress", q.clientAddress); put("serviceName", q.serviceName)
+            put("descriptionEs", q.descriptionEs); put("descriptionEn", q.descriptionEn)
+            put("observations", q.observations); put("quantity", q.quantity); put("total", q.total)
+            put("status", q.status); put("signatureData", q.signatureData); put("signedAt", q.signedAt)
+            put("photoUris", q.photoUris); put("createdAt", q.createdAt)
+        })
+    }
+    root.put("quotes", quotesArr)
+
+    val apptsArr = JSONArray()
+    appointments.forEach { a ->
+        apptsArr.put(JSONObject().apply {
+            put("clientName", a.clientName); put("clientPhone", a.clientPhone); put("clientAddress", a.clientAddress)
+            put("workSummary", a.workSummary); put("notes", a.notes); put("scheduledAt", a.scheduledAt)
+            put("durationMinutes", a.durationMinutes); put("routeOrder", a.routeOrder); put("status", a.status)
+        })
+    }
+    root.put("appointments", apptsArr)
+
+    val dateTag = SimpleDateFormat("yyyy-MM-dd_HHmm", Locale.US).format(Date())
+    val fileName = "ApexBid_Backup_$dateTag.json"
+    val bytes = root.toString(2).toByteArray(Charsets.UTF_8)
+    val savedUri = AppFileStorage.saveBytesToApexBidFolder(
+        context = context,
+        bytes = bytes,
+        fileName = fileName,
+        mimeType = "application/json",
+        subFolder = "Backups"
+    ) ?: throw IllegalStateException("Could not save backup to Documents/ApexBid/Backups")
+    fileName
 }
 
 private suspend fun importDatabaseJson(context: Context, db: AppDatabase, uri: Uri): Int = withContext(Dispatchers.IO) {
@@ -5673,7 +5734,7 @@ fun SettingsScreen(
         Text(tr(lang, "Local Data Backup", "Respaldo de datos locales"), style = MaterialTheme.typography.titleMedium)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedButton(
-                onClick = { exportLauncher.launch("ApexBid_Backup_${System.currentTimeMillis()}.json") },
+                onClick = { onExportBackup(Uri.EMPTY) },
                 modifier = Modifier.weight(1f)
             ) { Text(tr(lang, "Export JSON", "Exportar JSON")) }
             OutlinedButton(
