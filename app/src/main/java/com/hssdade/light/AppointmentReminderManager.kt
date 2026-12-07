@@ -18,6 +18,7 @@ import com.hssdade.light.data.AppointmentEntity
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import java.text.NumberFormat
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
@@ -69,6 +70,7 @@ class AppointmentReminderReceiver : BroadcastReceiver() {
                     TYPE_MORNING_ROUTE -> handleMorningRouteSummary(context, lang)
                     TYPE_PENDING_QUOTES -> handlePendingQuotesFollowUp(context, lang)
                     TYPE_MONTHLY_BACKUP -> handleMonthlyBackupReminder(context, lang)
+                    TYPE_MONTHLY_RECAP -> handleMonthlyRecap(context, lang)
                 }
             } catch (_: Exception) {
             } finally {
@@ -192,6 +194,85 @@ class AppointmentReminderReceiver : BroadcastReceiver() {
         AppointmentReminderManager.scheduleMonthlyBackupAlarm(context, lang, forceTomorrow = true)
     }
 
+    private suspend fun handleMonthlyRecap(context: Context, lang: String) {
+        if (!AppointmentReminderManager.isMonthlyRecapEnabled(context)) return
+
+        val nowCal = Calendar.getInstance()
+        val currentYm = "${nowCal.get(Calendar.YEAR)}-${nowCal.get(Calendar.MONTH) + 1}"
+        if (AppointmentReminderManager.getLastRecapYm(context) == currentYm) {
+            AppointmentReminderManager.scheduleMonthlyRecapAlarm(context, lang, forceNextMonth = true)
+            return
+        }
+
+        val prevStartCal = Calendar.getInstance().apply {
+            set(Calendar.DAY_OF_MONTH, 1)
+            set(Calendar.HOUR_OF_DAY, 0)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+            add(Calendar.MONTH, -1)
+        }
+        val prevEndCal = (prevStartCal.clone() as Calendar).apply {
+            add(Calendar.MONTH, 1)
+        }
+        val startMs = prevStartCal.timeInMillis
+        val endMs = prevEndCal.timeInMillis
+
+        val db = AppDatabase.get(context)
+        val quotes = db.quoteDao().getAllOnce()
+        val appts = db.appointmentDao().getAllOnce()
+
+        val monthQuotes = quotes.filter { it.createdAt in startMs until endMs }
+        val invoicedQuotes = monthQuotes.filter { it.status == "Facturada" }
+        val approvedCount = monthQuotes.count { it.status == "Aprobada" }
+        val invoicedTotal = invoicedQuotes.sumOf { it.total }
+        val completedJobs = appts.count { it.status == "Completada" && it.scheduledAt in startMs until endMs }
+
+        if (invoicedQuotes.isNotEmpty() || approvedCount > 0 || completedJobs > 0) {
+            val locale = if (lang == "es") Locale("es", "ES") else Locale.US
+            val monthName = SimpleDateFormat("MMMM", locale).format(prevStartCal.time)
+                .replaceFirstChar { it.uppercase() }
+            val money = NumberFormat.getCurrencyInstance(Locale.US)
+
+            val isNewYear = nowCal.get(Calendar.MONTH) == Calendar.JANUARY
+            val annualExtra = if (isNewYear) {
+                val prevYear = nowCal.get(Calendar.YEAR) - 1
+                val yrStart = Calendar.getInstance().apply {
+                    set(prevYear, Calendar.JANUARY, 1, 0, 0, 0)
+                    set(Calendar.MILLISECOND, 0)
+                }.timeInMillis
+                val yrEnd = Calendar.getInstance().apply {
+                    set(prevYear + 1, Calendar.JANUARY, 1, 0, 0, 0)
+                    set(Calendar.MILLISECOND, 0)
+                }.timeInMillis
+                val yrTotal = quotes.filter { it.status == "Facturada" && it.createdAt in yrStart until yrEnd }.sumOf { it.total }
+                val yrJobs = appts.count { it.status == "Completada" && it.scheduledAt in yrStart until yrEnd }
+                if (lang == "es") {
+                    "\nCierre $prevYear: ${money.format(yrTotal)} facturados · $yrJobs trabajos completados."
+                } else {
+                    "\n$prevYear Year Recap: ${money.format(yrTotal)} invoiced · $yrJobs completed jobs."
+                }
+            } else ""
+
+            val title = if (lang == "es") {
+                if (isNewYear) "Resumen de $monthName y Cierre Anual" else "Tu Resumen de $monthName"
+            } else {
+                if (isNewYear) "$monthName & Annual Business Recap" else "Your $monthName Business Recap"
+            }
+
+            val body = if (lang == "es") {
+                "Facturado: ${money.format(invoicedTotal)} (${invoicedQuotes.size} facturas) · $completedJobs trabajos completados · $approvedCount cotizaciones aprobadas.$annualExtra"
+            } else {
+                "Invoiced: ${money.format(invoicedTotal)} (${invoicedQuotes.size} invoices) · $completedJobs completed jobs · $approvedCount approved estimates.$annualExtra"
+            }
+
+            showNotification(context, lang, NOTIF_ID_MONTHLY_RECAP, title, body)
+            AppointmentReminderManager.setLastRecapYm(context, currentYm)
+        }
+
+        AppointmentReminderManager.scheduleMonthlyRecapAlarm(context, lang, forceNextMonth = true)
+    }
+
     private fun showNotification(
         context: Context,
         lang: String,
@@ -238,6 +319,7 @@ class AppointmentReminderReceiver : BroadcastReceiver() {
         const val TYPE_MORNING_ROUTE = "morning_route"
         const val TYPE_PENDING_QUOTES = "pending_quotes"
         const val TYPE_MONTHLY_BACKUP = "monthly_backup"
+        const val TYPE_MONTHLY_RECAP = "monthly_recap"
 
         const val EXTRA_TITLE = "extra_title"
         const val EXTRA_CLIENT = "extra_client"
@@ -250,6 +332,7 @@ class AppointmentReminderReceiver : BroadcastReceiver() {
         const val NOTIF_ID_MORNING_ROUTE = 9001
         const val NOTIF_ID_PENDING_QUOTES = 9002
         const val NOTIF_ID_MONTHLY_BACKUP = 9003
+        const val NOTIF_ID_MONTHLY_RECAP = 9004
     }
 }
 
@@ -261,6 +344,8 @@ object AppointmentReminderManager {
     private const val KEY_MORNING_ROUTE_ENABLED = "morning_route_enabled"
     private const val KEY_QUOTE_FOLLOWUP_ENABLED = "quote_followup_enabled"
     private const val KEY_BACKUP_REMINDER_ENABLED = "backup_reminder_enabled"
+    private const val KEY_MONTHLY_RECAP_ENABLED = "monthly_recap_enabled"
+    private const val KEY_LAST_RECAP_YM = "last_recap_ym"
     private const val KEY_LAST_FOLLOWUP_NOTIF_TS = "last_followup_notif_ts"
     private const val KEY_LAST_BACKUP_TS = "last_backup_ts"
     private const val KEY_LAST_BACKUP_NOTIF_TS = "last_backup_notif_ts"
@@ -316,6 +401,29 @@ object AppointmentReminderManager {
             .putBoolean(KEY_BACKUP_REMINDER_ENABLED, enabled)
             .apply()
         scheduleMonthlyBackupAlarm(context, lang)
+    }
+
+    fun isMonthlyRecapEnabled(context: Context): Boolean =
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getBoolean(KEY_MONTHLY_RECAP_ENABLED, true)
+
+    fun setMonthlyRecapEnabled(context: Context, enabled: Boolean, lang: String) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_MONTHLY_RECAP_ENABLED, enabled)
+            .apply()
+        scheduleMonthlyRecapAlarm(context, lang)
+    }
+
+    fun getLastRecapYm(context: Context): String =
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getString(KEY_LAST_RECAP_YM, "") ?: ""
+
+    fun setLastRecapYm(context: Context, ym: String) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_LAST_RECAP_YM, ym)
+            .apply()
     }
 
     fun getLastFollowUpNotifTs(context: Context): Long =
@@ -390,6 +498,45 @@ object AppointmentReminderManager {
         scheduleMorningRouteAlarm(context, lang)
         schedulePendingQuotesAlarm(context, lang)
         scheduleMonthlyBackupAlarm(context, lang)
+        scheduleMonthlyRecapAlarm(context, lang)
+    }
+
+    fun scheduleMonthlyRecapAlarm(context: Context, lang: String, forceNextMonth: Boolean = false) {
+        val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
+        val intent = Intent(context, AppointmentReminderReceiver::class.java).apply {
+            putExtra(AppointmentReminderReceiver.EXTRA_TYPE, AppointmentReminderReceiver.TYPE_MONTHLY_RECAP)
+            putExtra(AppointmentReminderReceiver.EXTRA_LANG, lang)
+            putExtra(AppointmentReminderReceiver.EXTRA_NOTIF_ID, AppointmentReminderReceiver.NOTIF_ID_MONTHLY_RECAP)
+        }
+        val pendingIntent = PendingIntent.getBroadcast(
+            context,
+            AppointmentReminderReceiver.NOTIF_ID_MONTHLY_RECAP,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        if (!isMonthlyRecapEnabled(context)) {
+            alarmManager.cancel(pendingIntent)
+            return
+        }
+
+        val now = System.currentTimeMillis()
+        val cal = Calendar.getInstance().apply {
+            set(Calendar.DAY_OF_MONTH, 1)
+            set(Calendar.HOUR_OF_DAY, 8)
+            set(Calendar.MINUTE, 30)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+            if (forceNextMonth || timeInMillis <= now) {
+                add(Calendar.MONTH, 1)
+            }
+        }
+
+        try {
+            alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, cal.timeInMillis, pendingIntent)
+        } catch (_: SecurityException) {
+            alarmManager.set(AlarmManager.RTC_WAKEUP, cal.timeInMillis, pendingIntent)
+        }
     }
 
     fun scheduleMorningRouteAlarm(context: Context, lang: String, forceTomorrow: Boolean = false) {

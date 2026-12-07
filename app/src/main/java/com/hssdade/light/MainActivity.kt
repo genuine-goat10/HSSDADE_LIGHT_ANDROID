@@ -2,6 +2,7 @@ package com.hssdade.light
 
 import android.Manifest
 import android.app.Activity
+import android.app.KeyguardManager
 import android.app.PendingIntent
 import android.annotation.SuppressLint
 import android.app.DatePickerDialog
@@ -22,7 +23,9 @@ import android.provider.CalendarContract
 import android.provider.ContactsContract
 import android.provider.Settings
 import android.widget.Toast
-import androidx.activity.ComponentActivity
+import androidx.biometric.BiometricManager
+import androidx.biometric.BiometricPrompt
+import androidx.fragment.app.FragmentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
@@ -104,7 +107,7 @@ import java.util.Date
 import java.util.Locale
 import kotlin.math.roundToInt
 
-class MainActivity : ComponentActivity() {
+class MainActivity : FragmentActivity() {
     private var sharedTextState = mutableStateOf("")
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -535,6 +538,72 @@ fun ApexBidLogo(size: Dp = 40.dp) {
     }
 }
 
+object AppLockHelper {
+    fun canAuthenticate(context: Context): Boolean {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val authenticators = BiometricManager.Authenticators.BIOMETRIC_STRONG or
+                BiometricManager.Authenticators.BIOMETRIC_WEAK or
+                BiometricManager.Authenticators.DEVICE_CREDENTIAL
+            BiometricManager.from(context).canAuthenticate(authenticators) == BiometricManager.BIOMETRIC_SUCCESS
+        } else {
+            val km = context.getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
+            km?.isDeviceSecure == true
+        }
+    }
+
+    fun authenticate(
+        activity: FragmentActivity,
+        lang: String,
+        onSuccess: () -> Unit,
+        onError: (String) -> Unit
+    ) {
+        val executor = ContextCompat.getMainExecutor(activity)
+        val prompt = BiometricPrompt(
+            activity,
+            executor,
+            object : BiometricPrompt.AuthenticationCallback() {
+                override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+                    super.onAuthenticationSucceeded(result)
+                    onSuccess()
+                }
+
+                override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
+                    super.onAuthenticationError(errorCode, errString)
+                    if (errorCode != BiometricPrompt.ERROR_USER_CANCELED &&
+                        errorCode != BiometricPrompt.ERROR_NEGATIVE_BUTTON &&
+                        errorCode != BiometricPrompt.ERROR_CANCELED
+                    ) {
+                        onError(errString.toString())
+                    }
+                }
+            }
+        )
+
+        val builder = BiometricPrompt.PromptInfo.Builder()
+            .setTitle(tr(lang, "Unlock ApexBid", "Desbloquear ApexBid"))
+            .setSubtitle(
+                tr(
+                    lang,
+                    "Use your fingerprint, face, PIN or pattern",
+                    "Usa tu huella, rostro, PIN o patrón"
+                )
+            )
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            builder.setAllowedAuthenticators(
+                BiometricManager.Authenticators.BIOMETRIC_STRONG or
+                    BiometricManager.Authenticators.BIOMETRIC_WEAK or
+                    BiometricManager.Authenticators.DEVICE_CREDENTIAL
+            )
+        } else {
+            @Suppress("DEPRECATION")
+            builder.setDeviceCredentialAllowed(true)
+        }
+
+        prompt.authenticate(builder.build())
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ApexBidApp(
@@ -561,6 +630,39 @@ fun ApexBidApp(
 
     var settings by remember { mutableStateOf(EstimateSettings.load(context)) }
     val lang = settings.languageCode
+    val appLifecycleOwner = LocalLifecycleOwner.current
+    var isAppUnlocked by remember { mutableStateOf(!settings.appLockEnabled) }
+    var lastBackgroundTs by remember { mutableStateOf(0L) }
+
+    LaunchedEffect(settings.appLockEnabled) {
+        if (!settings.appLockEnabled) {
+            isAppUnlocked = true
+        }
+    }
+
+    DisposableEffect(appLifecycleOwner, settings.appLockEnabled) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_STOP -> {
+                    if (settings.appLockEnabled) {
+                        lastBackgroundTs = System.currentTimeMillis()
+                    }
+                }
+                Lifecycle.Event.ON_RESUME -> {
+                    if (settings.appLockEnabled && lastBackgroundTs > 0L) {
+                        val elapsed = System.currentTimeMillis() - lastBackgroundTs
+                        if (elapsed >= 120_000L) {
+                            isAppUnlocked = false
+                        }
+                        lastBackgroundTs = 0L
+                    }
+                }
+                else -> {}
+            }
+        }
+        appLifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { appLifecycleOwner.lifecycle.removeObserver(observer) }
+    }
     var remindersEnabled by remember { mutableStateOf(AppointmentReminderManager.isEnabled(context)) }
     var reminderMinutesBefore by remember { mutableStateOf(AppointmentReminderManager.getMinutesBefore(context)) }
 
@@ -629,6 +731,82 @@ fun ApexBidApp(
     )
 
     MaterialTheme(colorScheme = colorScheme) {
+        if (settings.appLockEnabled && !isAppUnlocked) {
+            val fragmentActivity = context as? FragmentActivity
+            LaunchedEffect(Unit) {
+                if (fragmentActivity != null && AppLockHelper.canAuthenticate(context)) {
+                    AppLockHelper.authenticate(
+                        activity = fragmentActivity,
+                        lang = lang,
+                        onSuccess = { isAppUnlocked = true },
+                        onError = { msg ->
+                            if (msg.isNotBlank()) Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                        }
+                    )
+                }
+            }
+            Surface(
+                modifier = Modifier.fillMaxSize(),
+                color = MaterialTheme.colorScheme.background
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(32.dp),
+                    verticalArrangement = Arrangement.Center,
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    ApexBidLogo(size = 80.dp)
+                    Spacer(Modifier.height(18.dp))
+                    Icon(
+                        imageVector = Icons.Filled.Lock,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(34.dp)
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    Text(
+                        text = tr(lang, "ApexBid Locked", "ApexBid Bloqueado"),
+                        style = MaterialTheme.typography.headlineSmall,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        text = tr(
+                            lang,
+                            "Verify your identity with fingerprint, face, PIN or pattern to access your estimates and business data.",
+                            "Verifica tu identidad con huella, rostro, PIN o patrón para acceder a tus cotizaciones y datos del negocio."
+                        ),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center
+                    )
+                    Spacer(Modifier.height(22.dp))
+                    Button(
+                        onClick = {
+                            if (fragmentActivity != null && AppLockHelper.canAuthenticate(context)) {
+                                AppLockHelper.authenticate(
+                                    activity = fragmentActivity,
+                                    lang = lang,
+                                    onSuccess = { isAppUnlocked = true },
+                                    onError = { msg ->
+                                        if (msg.isNotBlank()) Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                                    }
+                                )
+                            } else {
+                                isAppUnlocked = true
+                            }
+                        }
+                    ) {
+                        Icon(Icons.Filled.Fingerprint, contentDescription = null, modifier = Modifier.size(20.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text(tr(lang, "Unlock Now", "Desbloquear Ahora"))
+                    }
+                }
+            }
+            return@MaterialTheme
+        }
+
         val mainContent: @Composable (Modifier) -> Unit = { contentModifier ->
             Column(
                 contentModifier
@@ -4610,7 +4788,8 @@ data class EstimateSettings(
     val defaultStartAddress: String = "",
     val languageCode: String = "en",
     val themeMode: String = "auto",
-    val showWatermark: Boolean = true
+    val showWatermark: Boolean = true,
+    val appLockEnabled: Boolean = false
 ) {
     val hourlyOperatingCost: Double
         get() = (electricianHourly + helperHourly) * (1.0 + reservePercent / 100.0) + overheadHourly
@@ -4631,6 +4810,7 @@ data class EstimateSettings(
             .putString("language_code", languageCode)
             .putString("theme_mode", themeMode)
             .putBoolean("show_watermark", showWatermark)
+            .putBoolean("app_lock_enabled", appLockEnabled)
             .apply()
     }
 
@@ -4652,7 +4832,8 @@ data class EstimateSettings(
                 defaultStartAddress = p.getString("default_start_address", "") ?: "",
                 languageCode = p.getString("language_code", "en") ?: "en",
                 themeMode = p.getString("theme_mode", "auto") ?: "auto",
-                showWatermark = p.getBoolean("show_watermark", true)
+                showWatermark = p.getBoolean("show_watermark", true),
+                appLockEnabled = p.getBoolean("app_lock_enabled", false)
             )
         }
     }
@@ -4990,6 +5171,7 @@ fun SettingsScreen(
             var morningRouteEnabled by remember { mutableStateOf(AppointmentReminderManager.isMorningRouteEnabled(context)) }
             var quoteFollowUpEnabled by remember { mutableStateOf(AppointmentReminderManager.isQuoteFollowUpEnabled(context)) }
             var backupReminderEnabled by remember { mutableStateOf(AppointmentReminderManager.isBackupReminderEnabled(context)) }
+            var monthlyRecapEnabled by remember { mutableStateOf(AppointmentReminderManager.isMonthlyRecapEnabled(context)) }
 
             Card(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -5039,6 +5221,20 @@ fun SettingsScreen(
                             onCheckedChange = { checked ->
                                 backupReminderEnabled = checked
                                 AppointmentReminderManager.setBackupReminderEnabled(context, checked, lang)
+                            }
+                        )
+                    }
+                    HorizontalDivider()
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                        Column(Modifier.weight(1f).padding(end = 8.dp)) {
+                            Text(tr(lang, "Monthly & Annual Recap (1st of month)", "Resumen Mensual y Anual (Día 1)"), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                            Text(tr(lang, "Summary of invoiced total & completed jobs (plus annual recap on Jan 1).", "Resumen de total facturado y trabajos completados (con cierre anual el 1 de enero)."), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Switch(
+                            checked = monthlyRecapEnabled,
+                            onCheckedChange = { checked ->
+                                monthlyRecapEnabled = checked
+                                AppointmentReminderManager.setMonthlyRecapEnabled(context, checked, lang)
                             }
                         )
                     }
@@ -5189,6 +5385,80 @@ fun SettingsScreen(
                     placeholder = { Text("Home, Shop, or Warehouse address") },
                     modifier = Modifier.fillMaxWidth(),
                     singleLine = true
+                )
+            }
+        }
+
+        HorizontalDivider(Modifier.padding(vertical = 4.dp))
+
+        Text(tr(lang, "App Security & Access Lock", "Seguridad y Bloqueo de la App"), style = MaterialTheme.typography.titleLarge)
+        Card(Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    modifier = Modifier.weight(1f).padding(end = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Icon(Icons.Filled.Fingerprint, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                    Column {
+                        Text(
+                            tr(lang, "Lock App with Fingerprint / PIN", "Bloquear App con Huella / PIN / Patrón"),
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            tr(
+                                lang,
+                                "Uses your phone's screen lock to protect rates, profits & client records when opening the app.",
+                                "Usa el bloqueo de tu teléfono para proteger tus tarifas, ganancias y clientes al abrir la app."
+                            ),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+                Switch(
+                    checked = settings.appLockEnabled,
+                    onCheckedChange = { enableLock ->
+                        if (!enableLock) {
+                            onSave(settings.copy(appLockEnabled = false))
+                        } else {
+                            val act = context as? FragmentActivity
+                            if (act == null || !AppLockHelper.canAuthenticate(context)) {
+                                Toast.makeText(
+                                    context,
+                                    tr(
+                                        lang,
+                                        "Set up a PIN, pattern, or fingerprint in Android Settings first.",
+                                        "Configura primero un PIN, patrón o huella en los Ajustes de tu teléfono."
+                                    ),
+                                    Toast.LENGTH_LONG
+                                ).show()
+                            } else {
+                                AppLockHelper.authenticate(
+                                    activity = act,
+                                    lang = lang,
+                                    onSuccess = {
+                                        onSave(settings.copy(appLockEnabled = true))
+                                        Toast.makeText(
+                                            context,
+                                            tr(lang, "App Lock enabled", "Bloqueo de aplicación activado"),
+                                            Toast.LENGTH_SHORT
+                                        ).show()
+                                    },
+                                    onError = { msg ->
+                                        if (msg.isNotBlank()) Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                                    }
+                                )
+                            }
+                        }
+                    }
                 )
             }
         }
@@ -5389,7 +5659,8 @@ fun SettingsScreen(
                             defaultStartAddress.trim(),
                             selectedLang,
                             selectedTheme,
-                            settings.showWatermark
+                            settings.showWatermark,
+                            settings.appLockEnabled
                         )
                     )
                 }

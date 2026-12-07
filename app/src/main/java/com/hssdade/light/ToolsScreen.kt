@@ -1,6 +1,7 @@
 package com.hssdade.light
 
 import android.Manifest
+import android.app.Activity
 import android.content.pm.PackageManager
 import android.graphics.BitmapFactory
 import android.widget.Toast
@@ -54,7 +55,25 @@ fun ToolsScreen(
 ) {
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
-    var proPreviewUnlocked by remember { mutableStateOf(ProPlanManager.isProActive(context)) }
+    val billingManager = remember { BillingManager(context) }
+    val billingState by billingManager.uiState.collectAsState()
+    val proPreviewUnlocked = billingState.isProActive
+
+    DisposableEffect(billingManager) {
+        billingManager.startConnection()
+        onDispose { billingManager.endConnection() }
+    }
+
+    fun startProCheckout(planId: String) {
+        val activity = context as? Activity
+        if (activity == null) {
+            Toast.makeText(context, tr(lang, "Unable to open Google Play checkout", "No se pudo abrir el pago de Google Play"), Toast.LENGTH_SHORT).show()
+            return
+        }
+        billingManager.launchSubscriptionFlow(activity, planId) { errMsg ->
+            Toast.makeText(context, errMsg, Toast.LENGTH_LONG).show()
+        }
+    }
     var showConduitDialog by remember { mutableStateOf(false) }
     var showWorkOrderDialog by remember { mutableStateOf(false) }
 
@@ -242,15 +261,12 @@ fun ToolsScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         Button(
-                            onClick = {
-                                proPreviewUnlocked = true
-                                ProPlanManager.setProActive(context, true)
-                            },
+                            onClick = { startProCheckout(BillingManager.PLAN_YEARLY) },
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            Icon(Icons.Filled.LockOpen, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Icon(Icons.Filled.WorkspacePremium, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text(tr(lang, "Enable Pro Preview", "Activar Vista Previa Pro"))
+                            Text(tr(lang, "Start 7-Day Free Trial (Pro)", "Probar 7 Días Gratis (Pro)"))
                         }
                     } else {
                         Text(
@@ -623,7 +639,7 @@ fun ToolsScreen(
                 fontWeight = FontWeight.Bold
             )
 
-            // Plan Pro Status & Toggle Card
+            // ApexBid Pro Subscription Card (Google Play Billing)
             Card(
                 Modifier.fillMaxWidth(),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f))
@@ -641,28 +657,112 @@ fun ToolsScreen(
                         ) {
                             Icon(Icons.Filled.WorkspacePremium, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                             Text(
-                                if (proPreviewUnlocked) tr(lang, "ApexBid Pro · Active", "Plan Pro · Activo")
-                                else tr(lang, "ApexBid Pro · Preview Mode", "Plan Pro · Modo Prueba"),
+                                if (proPreviewUnlocked) tr(lang, "ApexBid Pro · Active", "ApexBid Pro · Activo")
+                                else tr(lang, "ApexBid Pro · 7-Day Free Trial", "ApexBid Pro · 7 Días Gratis"),
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.Bold
                             )
                         }
-                        Switch(
-                            checked = proPreviewUnlocked,
-                            onCheckedChange = { enabled ->
-                                proPreviewUnlocked = enabled
-                                ProPlanManager.setProActive(context, enabled)
+                        if (proPreviewUnlocked) {
+                            Surface(
+                                color = Color(0xFF2D8A78).copy(alpha = 0.22f),
+                                shape = RoundedCornerShape(6.dp)
+                            ) {
+                                Text(
+                                    text = tr(lang, "ACTIVE", "ACTIVO"),
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.secondary,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                )
                             }
-                        )
+                        }
                     }
-                    Text(
-                        tr(
-                            lang,
-                            "Persistent Pro state ready for future Google Play Billing integration. Toggle to test Pro tools like Work Order PDFs, AI Plan Estimator & Commercial Templates.",
-                            "Estado Pro persistente listo para conectar Google Play Billing a futuro. Actívalo para probar Orden de Trabajo, Estimador IA de Planos y Plantillas Comerciales."
-                        ),
-                        style = MaterialTheme.typography.bodySmall
-                    )
+
+                    if (proPreviewUnlocked) {
+                        Text(
+                            tr(
+                                lang,
+                                "All Pro tools are unlocked: Work Order PDFs, AI Blueprint Estimator, Commercial Templates, Mixed-Gauge Conduit Fill & Crew Profitability Report.",
+                                "Todas las funciones Pro están activas: Órdenes de Trabajo PDF, Estimador IA de Planos, Plantillas Comerciales, Tubería Mixta y Rentabilidad del Equipo."
+                            ),
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                        OutlinedButton(
+                            onClick = { BillingManager.openManageSubscriptions(context) },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Icon(Icons.Filled.Settings, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(tr(lang, "Manage Subscription in Google Play", "Administrar Suscripción en Google Play"))
+                        }
+                    } else {
+                        Text(
+                            tr(
+                                lang,
+                                "Unlock Work Orders (T&M), AI Blueprint Take-Off, Commercial PDF Templates, Mixed-Gauge Conduit Fill & Crew Profitability Report. Cancel anytime during your 7-day free trial.",
+                                "Desbloquea Órdenes de Trabajo (T&M), Estimador IA de Planos, Plantillas PDF Comerciales, Tubería Mixta y Reporte de Rentabilidad del Equipo. Cancela cuando quieras durante los 7 días gratis."
+                            ),
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(
+                                onClick = { startProCheckout(BillingManager.PLAN_YEARLY) },
+                                modifier = Modifier.weight(1.15f),
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp)
+                            ) {
+                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                    Text(
+                                        tr(lang, "Yearly · ${billingState.yearlyPrice}/yr", "Anual · ${billingState.yearlyPrice}/año"),
+                                        maxLines = 1,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Text(
+                                        tr(lang, "Best Value · Save 33%", "Mejor Valor · Ahorra 33%"),
+                                        maxLines = 1,
+                                        style = MaterialTheme.typography.labelSmall
+                                    )
+                                }
+                            }
+                            OutlinedButton(
+                                onClick = { startProCheckout(BillingManager.PLAN_MONTHLY) },
+                                modifier = Modifier.weight(1f),
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp)
+                            ) {
+                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                    Text(
+                                        tr(lang, "Monthly", "Mensual"),
+                                        maxLines = 1,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Text(
+                                        "${billingState.monthlyPrice}/${tr(lang, "mo", "mes")}",
+                                        maxLines = 1,
+                                        style = MaterialTheme.typography.labelSmall
+                                    )
+                                }
+                            }
+                        }
+                        TextButton(
+                            onClick = {
+                                billingManager.queryActiveSubscriptions { active ->
+                                    val msg = if (active) {
+                                        tr(lang, "Pro subscription restored!", "¡Suscripción Pro restaurada!")
+                                    } else {
+                                        tr(lang, "No active subscription found on this Google account.", "No se encontró suscripción activa en esta cuenta de Google.")
+                                    }
+                                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                                }
+                            },
+                            modifier = Modifier.align(Alignment.End)
+                        ) {
+                            Text(tr(lang, "Restore Purchases", "Restaurar Compras"), style = MaterialTheme.typography.labelSmall)
+                        }
+                    }
                 }
             }
 
@@ -713,15 +813,12 @@ fun ToolsScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         Button(
-                            onClick = {
-                                proPreviewUnlocked = true
-                                ProPlanManager.setProActive(context, true)
-                            },
+                            onClick = { startProCheckout(BillingManager.PLAN_YEARLY) },
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            Icon(Icons.Filled.LockOpen, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Icon(Icons.Filled.WorkspacePremium, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text(tr(lang, "Enable Pro Preview", "Activar Vista Previa Pro"))
+                            Text(tr(lang, "Start 7-Day Free Trial (Pro)", "Probar 7 Días Gratis (Pro)"))
                         }
                     } else {
                         Text(
