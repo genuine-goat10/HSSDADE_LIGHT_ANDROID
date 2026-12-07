@@ -1,4 +1,4 @@
-name: Build Android APK
+name: Build Android APK & Release AAB
 
 on:
   push:
@@ -32,18 +32,25 @@ jobs:
         with:
           gradle-version: '8.9'
 
-      - name: Build debug APK
+      - name: Build Debug APK & Release AAB
         env:
           APEXBID_KEYSTORE_PATH: apexbid.jks
           APEXBID_STORE_PASSWORD: ${{ secrets.APEXBID_STORE_PASSWORD }}
           APEXBID_KEY_ALIAS: ${{ secrets.APEXBID_KEY_ALIAS }}
           APEXBID_KEY_PASSWORD: ${{ secrets.APEXBID_KEY_PASSWORD }}
         run: |
-          gradle --no-daemon :app:assembleDebug
+          gradle --no-daemon :app:assembleDebug :app:bundleRelease
           cp app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/debug/ApexBid.apk
+          cp app/build/outputs/bundle/release/app-release.aab app/build/outputs/bundle/release/ApexBid-release.aab
 
-      - name: Upload APK
+      - name: Upload Debug APK
         uses: actions/upload-artifact@v6
         with:
           name: ApexBid-apk
           path: app/build/outputs/apk/debug/ApexBid.apk
+
+      - name: Upload Release AAB (Google Play)
+        uses: actions/upload-artifact@v6
+        with:
+          name: ApexBid-aab
+          path: app/build/outputs/bundle/release/ApexBid-release.aab
