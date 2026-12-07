@@ -613,6 +613,7 @@ fun ApexBidApp(
             minutesBefore = reminderMinutesBefore,
             lang = lang
         )
+        AppointmentReminderManager.scheduleSmartNotifications(context, lang)
     }
 
     val navItems = listOf(
@@ -952,6 +953,7 @@ fun ApexBidApp(
                             scope.launch {
                                 try {
                                     exportDatabaseJson(context, db, uri)
+                                    AppointmentReminderManager.markBackupCompleted(context)
                                     Toast.makeText(context, tr(lang, "Backup exported", "Respaldo exportado correctamente"), Toast.LENGTH_LONG).show()
                                 } catch (e: Exception) {
                                     Toast.makeText(context, "Error: ${e.message}", Toast.LENGTH_LONG).show()
@@ -4981,6 +4983,64 @@ fun SettingsScreen(
                         ) {
                             Text(tr(lang, "Apply", "Aplicar"))
                         }
+                    }
+                }
+            }
+
+            var morningRouteEnabled by remember { mutableStateOf(AppointmentReminderManager.isMorningRouteEnabled(context)) }
+            var quoteFollowUpEnabled by remember { mutableStateOf(AppointmentReminderManager.isQuoteFollowUpEnabled(context)) }
+            var backupReminderEnabled by remember { mutableStateOf(AppointmentReminderManager.isBackupReminderEnabled(context)) }
+
+            Card(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Icon(Icons.Filled.AutoAwesome, contentDescription = null, tint = MaterialTheme.colorScheme.secondary)
+                        Text(
+                            tr(lang, "Smart Business Alerts (Local)", "Alertas Inteligentes del Negocio (Locales)"),
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                        Column(Modifier.weight(1f).padding(end = 8.dp)) {
+                            Text(tr(lang, "Morning Route Summary (7:30 AM)", "Resumen Matutino de Ruta (7:30 AM)"), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                            Text(tr(lang, "Only on days with scheduled visits.", "Solo los días que tengas citas agendadas."), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Switch(
+                            checked = morningRouteEnabled,
+                            onCheckedChange = { checked ->
+                                morningRouteEnabled = checked
+                                AppointmentReminderManager.setMorningRouteEnabled(context, checked, lang)
+                            }
+                        )
+                    }
+                    HorizontalDivider()
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                        Column(Modifier.weight(1f).padding(end = 8.dp)) {
+                            Text(tr(lang, "Pending Quote Follow-Up (3+ days)", "Seguimiento de Cotizaciones (3+ días)"), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                            Text(tr(lang, "Remind to follow up on open estimates at 9:00 AM.", "Avisa a las 9:00 AM si hay cotizaciones sin respuesta."), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Switch(
+                            checked = quoteFollowUpEnabled,
+                            onCheckedChange = { checked ->
+                                quoteFollowUpEnabled = checked
+                                AppointmentReminderManager.setQuoteFollowUpEnabled(context, checked, lang)
+                            }
+                        )
+                    }
+                    HorizontalDivider()
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                        Column(Modifier.weight(1f).padding(end = 8.dp)) {
+                            Text(tr(lang, "Monthly Backup Reminder (30 days)", "Recordatorio Mensual de Respaldo (30 días)"), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                            Text(tr(lang, "Reminds you to export your JSON backup.", "Te recuerda exportar tu respaldo JSON local."), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Switch(
+                            checked = backupReminderEnabled,
+                            onCheckedChange = { checked ->
+                                backupReminderEnabled = checked
+                                AppointmentReminderManager.setBackupReminderEnabled(context, checked, lang)
+                            }
+                        )
                     }
                 }
             }

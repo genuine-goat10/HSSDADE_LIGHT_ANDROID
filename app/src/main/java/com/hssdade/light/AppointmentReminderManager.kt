@@ -32,9 +32,9 @@ class BootReminderReceiver : BroadcastReceiver() {
         val pendingResult = goAsync()
         CoroutineScope(Dispatchers.IO).launch {
             try {
+                val lang = EstimateSettings.load(context).languageCode
                 if (AppointmentReminderManager.isEnabled(context)) {
                     val appts = AppDatabase.get(context).appointmentDao().getAllOnce()
-                    val lang = EstimateSettings.load(context).languageCode
                     AppointmentReminderManager.scheduleTodayAppointments(
                         context = context,
                         appointments = appts,
@@ -43,6 +43,7 @@ class BootReminderReceiver : BroadcastReceiver() {
                         lang = lang
                     )
                 }
+                AppointmentReminderManager.scheduleSmartNotifications(context, lang)
             } catch (_: Exception) {
             } finally {
                 pendingResult.finish()
@@ -53,14 +54,35 @@ class BootReminderReceiver : BroadcastReceiver() {
 
 class AppointmentReminderReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
+        val type = intent.getStringExtra(EXTRA_TYPE) ?: TYPE_APPOINTMENT
+        val lang = intent.getStringExtra(EXTRA_LANG) ?: EstimateSettings.load(context).languageCode
+
+        if (type == TYPE_APPOINTMENT) {
+            handleAppointmentReminder(context, intent, lang)
+            return
+        }
+
+        val pendingResult = goAsync()
+        CoroutineScope(Dispatchers.IO).launch {
+            try {
+                when (type) {
+                    TYPE_MORNING_ROUTE -> handleMorningRouteSummary(context, lang)
+                    TYPE_PENDING_QUOTES -> handlePendingQuotesFollowUp(context, lang)
+                    TYPE_MONTHLY_BACKUP -> handleMonthlyBackupReminder(context, lang)
+                }
+            } catch (_: Exception) {
+            } finally {
+                pendingResult.finish()
+            }
+        }
+    }
+
+    private fun handleAppointmentReminder(context: Context, intent: Intent, lang: String) {
         val title = intent.getStringExtra(EXTRA_TITLE) ?: "Cita programada hoy"
         val client = intent.getStringExtra(EXTRA_CLIENT) ?: ""
         val address = intent.getStringExtra(EXTRA_ADDRESS) ?: ""
         val timeStr = intent.getStringExtra(EXTRA_TIME_STR) ?: ""
         val mins = intent.getIntExtra(EXTRA_MINUTES, 10)
-        val lang = intent.getStringExtra(EXTRA_LANG) ?: "es"
-
-        AppointmentReminderManager.ensureChannel(context, lang)
 
         val contentTitle = if (lang == "es") {
             "Recordatorio de cita · En $mins min"
@@ -71,18 +93,113 @@ class AppointmentReminderReceiver : BroadcastReceiver() {
         val bodyText = buildString {
             if (lang == "es") {
                 append("Cita en $mins min")
-                if (timeStr.isNotBlank()) append(" ($timeStr)")
-                append(": $client")
-                if (title.isNotBlank()) append(" — $title")
-                if (address.isNotBlank()) append(" · $address")
             } else {
                 append("Appointment in $mins min")
-                if (timeStr.isNotBlank()) append(" ($timeStr)")
-                append(": $client")
-                if (title.isNotBlank()) append(" — $title")
-                if (address.isNotBlank()) append(" · $address")
+            }
+            if (timeStr.isNotBlank()) append(" ($timeStr)")
+            append(": $client")
+            if (title.isNotBlank()) append(" — $title")
+            if (address.isNotBlank()) append(" · $address")
+        }
+
+        val notifId = intent.getIntExtra(EXTRA_NOTIF_ID, bodyText.hashCode())
+        showNotification(context, lang, notifId, contentTitle, bodyText)
+    }
+
+    private suspend fun handleMorningRouteSummary(context: Context, lang: String) {
+        if (!AppointmentReminderManager.isMorningRouteEnabled(context)) return
+        val appts = AppDatabase.get(context).appointmentDao().getAllOnce()
+        val todayAppts = appts
+            .filter { AppointmentReminderManager.isSameDayAsToday(it.scheduledAt) && it.status != "Completada" }
+            .sortedBy { it.scheduledAt }
+
+        if (todayAppts.isNotEmpty()) {
+            val first = todayAppts.first()
+            val timeFmt = SimpleDateFormat("hh:mm a", Locale.US)
+            val firstTime = timeFmt.format(Date(first.scheduledAt))
+            val count = todayAppts.size
+
+            val title = if (lang == "es") {
+                if (count == 1) "Ruta de hoy · 1 visita" else "Ruta de hoy · $count visitas"
+            } else {
+                if (count == 1) "Today's Route · 1 visit" else "Today's Route · $count visits"
+            }
+            val body = if (lang == "es") {
+                "Primera parada a las $firstTime: ${first.clientName}" +
+                    if (first.clientAddress.isNotBlank()) " (${first.clientAddress})" else ""
+            } else {
+                "First stop at $firstTime: ${first.clientName}" +
+                    if (first.clientAddress.isNotBlank()) " (${first.clientAddress})" else ""
+            }
+            showNotification(context, lang, NOTIF_ID_MORNING_ROUTE, title, body)
+        }
+        AppointmentReminderManager.scheduleMorningRouteAlarm(context, lang, forceTomorrow = true)
+    }
+
+    private suspend fun handlePendingQuotesFollowUp(context: Context, lang: String) {
+        if (!AppointmentReminderManager.isQuoteFollowUpEnabled(context)) return
+        val now = System.currentTimeMillis()
+        val threeDaysMs = 3L * 24L * 60L * 60L * 1000L
+        val lastNotif = AppointmentReminderManager.getLastFollowUpNotifTs(context)
+
+        if (now - lastNotif >= threeDaysMs) {
+            val quotes = AppDatabase.get(context).quoteDao().getAllOnce()
+            val stalePending = quotes.filter {
+                it.status == "Pendiente" && (now - it.createdAt) >= threeDaysMs
+            }
+            if (stalePending.isNotEmpty()) {
+                val count = stalePending.size
+                val title = if (lang == "es") {
+                    "Seguimiento de cotizaciones"
+                } else {
+                    "Pending Quote Follow-Up"
+                }
+                val body = if (lang == "es") {
+                    if (count == 1) "Tienes 1 cotización pendiente desde hace 3+ días (${stalePending.first().clientName}). Toca para dar seguimiento."
+                    else "Tienes $count cotizaciones pendientes desde hace 3+ días. Toca para dar seguimiento."
+                } else {
+                    if (count == 1) "You have 1 pending estimate from 3+ days ago (${stalePending.first().clientName}). Tap to follow up."
+                    else "You have $count pending estimates from 3+ days ago. Tap to follow up."
+                }
+                showNotification(context, lang, NOTIF_ID_PENDING_QUOTES, title, body)
+                AppointmentReminderManager.setLastFollowUpNotifTs(context, now)
             }
         }
+        AppointmentReminderManager.schedulePendingQuotesAlarm(context, lang, forceTomorrow = true)
+    }
+
+    private fun handleMonthlyBackupReminder(context: Context, lang: String) {
+        if (!AppointmentReminderManager.isBackupReminderEnabled(context)) return
+        val now = System.currentTimeMillis()
+        val thirtyDaysMs = 30L * 24L * 60L * 60L * 1000L
+        val lastBackup = AppointmentReminderManager.getLastBackupTs(context)
+        val lastNotif = AppointmentReminderManager.getLastBackupNotifTs(context)
+
+        if ((now - lastBackup) >= thirtyDaysMs && (now - lastNotif) >= thirtyDaysMs) {
+            val title = if (lang == "es") {
+                "Respaldo mensual recomendado"
+            } else {
+                "Monthly Backup Recommended"
+            }
+            val body = if (lang == "es") {
+                "Han pasado más de 30 días sin respaldar tus datos locales. Exporta tu archivo JSON en Ajustes para proteger tus clientes y cotizaciones."
+            } else {
+                "It has been over 30 days since your last local backup. Export your JSON file in Settings to protect your clients and estimates."
+            }
+            showNotification(context, lang, NOTIF_ID_MONTHLY_BACKUP, title, body)
+            AppointmentReminderManager.setLastBackupNotifTs(context, now)
+        }
+        AppointmentReminderManager.scheduleMonthlyBackupAlarm(context, lang, forceTomorrow = true)
+    }
+
+    private fun showNotification(
+        context: Context,
+        lang: String,
+        notifId: Int,
+        contentTitle: String,
+        bodyText: String
+    ) {
+        AppointmentReminderManager.ensureChannel(context, lang)
 
         val smallIconRes = context.resources.getIdentifier("apexbid_icon", "drawable", context.packageName)
             .takeIf { it != 0 } ?: android.R.drawable.ic_dialog_info
@@ -92,7 +209,7 @@ class AppointmentReminderReceiver : BroadcastReceiver() {
         }
         val contentPendingIntent = PendingIntent.getActivity(
             context,
-            0,
+            notifId,
             openAppIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
@@ -111,12 +228,17 @@ class AppointmentReminderReceiver : BroadcastReceiver() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
             ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
         ) {
-            val notifId = intent.getIntExtra(EXTRA_NOTIF_ID, bodyText.hashCode())
             NotificationManagerCompat.from(context).notify(notifId, notif)
         }
     }
 
     companion object {
+        const val EXTRA_TYPE = "extra_type"
+        const val TYPE_APPOINTMENT = "appointment"
+        const val TYPE_MORNING_ROUTE = "morning_route"
+        const val TYPE_PENDING_QUOTES = "pending_quotes"
+        const val TYPE_MONTHLY_BACKUP = "monthly_backup"
+
         const val EXTRA_TITLE = "extra_title"
         const val EXTRA_CLIENT = "extra_client"
         const val EXTRA_ADDRESS = "extra_address"
@@ -124,6 +246,10 @@ class AppointmentReminderReceiver : BroadcastReceiver() {
         const val EXTRA_MINUTES = "extra_minutes"
         const val EXTRA_LANG = "extra_lang"
         const val EXTRA_NOTIF_ID = "extra_notif_id"
+
+        const val NOTIF_ID_MORNING_ROUTE = 9001
+        const val NOTIF_ID_PENDING_QUOTES = 9002
+        const val NOTIF_ID_MONTHLY_BACKUP = 9003
     }
 }
 
@@ -132,6 +258,12 @@ object AppointmentReminderManager {
     private const val PREFS_NAME = "apexbid_reminder_prefs"
     private const val KEY_ENABLED = "reminders_enabled"
     private const val KEY_MINUTES_BEFORE = "reminder_minutes_before"
+    private const val KEY_MORNING_ROUTE_ENABLED = "morning_route_enabled"
+    private const val KEY_QUOTE_FOLLOWUP_ENABLED = "quote_followup_enabled"
+    private const val KEY_BACKUP_REMINDER_ENABLED = "backup_reminder_enabled"
+    private const val KEY_LAST_FOLLOWUP_NOTIF_TS = "last_followup_notif_ts"
+    private const val KEY_LAST_BACKUP_TS = "last_backup_ts"
+    private const val KEY_LAST_BACKUP_NOTIF_TS = "last_backup_notif_ts"
 
     fun isEnabled(context: Context): Boolean =
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -150,13 +282,91 @@ object AppointmentReminderManager {
             .apply()
     }
 
+    fun isMorningRouteEnabled(context: Context): Boolean =
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getBoolean(KEY_MORNING_ROUTE_ENABLED, true)
+
+    fun setMorningRouteEnabled(context: Context, enabled: Boolean, lang: String) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_MORNING_ROUTE_ENABLED, enabled)
+            .apply()
+        scheduleMorningRouteAlarm(context, lang)
+    }
+
+    fun isQuoteFollowUpEnabled(context: Context): Boolean =
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getBoolean(KEY_QUOTE_FOLLOWUP_ENABLED, true)
+
+    fun setQuoteFollowUpEnabled(context: Context, enabled: Boolean, lang: String) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_QUOTE_FOLLOWUP_ENABLED, enabled)
+            .apply()
+        schedulePendingQuotesAlarm(context, lang)
+    }
+
+    fun isBackupReminderEnabled(context: Context): Boolean =
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getBoolean(KEY_BACKUP_REMINDER_ENABLED, true)
+
+    fun setBackupReminderEnabled(context: Context, enabled: Boolean, lang: String) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_BACKUP_REMINDER_ENABLED, enabled)
+            .apply()
+        scheduleMonthlyBackupAlarm(context, lang)
+    }
+
+    fun getLastFollowUpNotifTs(context: Context): Long =
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getLong(KEY_LAST_FOLLOWUP_NOTIF_TS, 0L)
+
+    fun setLastFollowUpNotifTs(context: Context, ts: Long) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putLong(KEY_LAST_FOLLOWUP_NOTIF_TS, ts)
+            .apply()
+    }
+
+    fun getLastBackupTs(context: Context): Long {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val saved = prefs.getLong(KEY_LAST_BACKUP_TS, 0L)
+        if (saved == 0L) {
+            val now = System.currentTimeMillis()
+            prefs.edit().putLong(KEY_LAST_BACKUP_TS, now).apply()
+            return now
+        }
+        return saved
+    }
+
+    fun markBackupCompleted(context: Context) {
+        val now = System.currentTimeMillis()
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putLong(KEY_LAST_BACKUP_TS, now)
+            .putLong(KEY_LAST_BACKUP_NOTIF_TS, now)
+            .apply()
+    }
+
+    fun getLastBackupNotifTs(context: Context): Long =
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getLong(KEY_LAST_BACKUP_NOTIF_TS, 0L)
+
+    fun setLastBackupNotifTs(context: Context, ts: Long) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putLong(KEY_LAST_BACKUP_NOTIF_TS, ts)
+            .apply()
+    }
+
     fun ensureChannel(context: Context, lang: String = "es") {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val name = if (lang == "es") "Recordatorios de citas del día" else "Today's Appointment Reminders"
+            val name = if (lang == "es") "Recordatorios y alertas ApexBid" else "ApexBid Reminders & Alerts"
             val desc = if (lang == "es") {
-                "Notificaciones de citas programadas hoy con antelación configurable (por defecto 10 minutos)"
+                "Recordatorios de citas, resumen matutino de ruta, seguimiento de cotizaciones y respaldo mensual"
             } else {
-                "Notifications for today's scheduled appointments with configurable advance notice (10 min default)"
+                "Appointment reminders, morning route summary, pending quote follow-ups, and monthly backup alerts"
             }
             val channel = NotificationChannel(CHANNEL_ID, name, NotificationManager.IMPORTANCE_HIGH).apply {
                 description = desc
@@ -167,11 +377,104 @@ object AppointmentReminderManager {
         }
     }
 
-    private fun isSameDayAsToday(millis: Long): Boolean {
+    fun isSameDayAsToday(millis: Long): Boolean {
         val target = Calendar.getInstance().apply { timeInMillis = millis }
         val today = Calendar.getInstance()
         return target.get(Calendar.YEAR) == today.get(Calendar.YEAR) &&
             target.get(Calendar.DAY_OF_YEAR) == today.get(Calendar.DAY_OF_YEAR)
+    }
+
+    fun scheduleSmartNotifications(context: Context, lang: String = "es") {
+        ensureChannel(context, lang)
+        getLastBackupTs(context) // initialize baseline on first run
+        scheduleMorningRouteAlarm(context, lang)
+        schedulePendingQuotesAlarm(context, lang)
+        scheduleMonthlyBackupAlarm(context, lang)
+    }
+
+    fun scheduleMorningRouteAlarm(context: Context, lang: String, forceTomorrow: Boolean = false) {
+        scheduleDailySmartAlarm(
+            context = context,
+            type = AppointmentReminderReceiver.TYPE_MORNING_ROUTE,
+            requestCode = AppointmentReminderReceiver.NOTIF_ID_MORNING_ROUTE,
+            hour = 7,
+            minute = 30,
+            enabled = isMorningRouteEnabled(context),
+            lang = lang,
+            forceTomorrow = forceTomorrow
+        )
+    }
+
+    fun schedulePendingQuotesAlarm(context: Context, lang: String, forceTomorrow: Boolean = false) {
+        scheduleDailySmartAlarm(
+            context = context,
+            type = AppointmentReminderReceiver.TYPE_PENDING_QUOTES,
+            requestCode = AppointmentReminderReceiver.NOTIF_ID_PENDING_QUOTES,
+            hour = 9,
+            minute = 0,
+            enabled = isQuoteFollowUpEnabled(context),
+            lang = lang,
+            forceTomorrow = forceTomorrow
+        )
+    }
+
+    fun scheduleMonthlyBackupAlarm(context: Context, lang: String, forceTomorrow: Boolean = false) {
+        scheduleDailySmartAlarm(
+            context = context,
+            type = AppointmentReminderReceiver.TYPE_MONTHLY_BACKUP,
+            requestCode = AppointmentReminderReceiver.NOTIF_ID_MONTHLY_BACKUP,
+            hour = 10,
+            minute = 0,
+            enabled = isBackupReminderEnabled(context),
+            lang = lang,
+            forceTomorrow = forceTomorrow
+        )
+    }
+
+    private fun scheduleDailySmartAlarm(
+        context: Context,
+        type: String,
+        requestCode: Int,
+        hour: Int,
+        minute: Int,
+        enabled: Boolean,
+        lang: String,
+        forceTomorrow: Boolean
+    ) {
+        val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
+        val intent = Intent(context, AppointmentReminderReceiver::class.java).apply {
+            putExtra(AppointmentReminderReceiver.EXTRA_TYPE, type)
+            putExtra(AppointmentReminderReceiver.EXTRA_LANG, lang)
+            putExtra(AppointmentReminderReceiver.EXTRA_NOTIF_ID, requestCode)
+        }
+        val pendingIntent = PendingIntent.getBroadcast(
+            context,
+            requestCode,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        if (!enabled) {
+            alarmManager.cancel(pendingIntent)
+            return
+        }
+
+        val now = System.currentTimeMillis()
+        val cal = Calendar.getInstance().apply {
+            set(Calendar.HOUR_OF_DAY, hour)
+            set(Calendar.MINUTE, minute)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+            if (forceTomorrow || timeInMillis <= now) {
+                add(Calendar.DAY_OF_YEAR, 1)
+            }
+        }
+
+        try {
+            alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, cal.timeInMillis, pendingIntent)
+        } catch (_: SecurityException) {
+            alarmManager.set(AlarmManager.RTC_WAKEUP, cal.timeInMillis, pendingIntent)
+        }
     }
 
     fun scheduleTodayAppointments(
@@ -190,6 +493,7 @@ object AppointmentReminderManager {
         appointments.filter { isSameDayAsToday(it.scheduledAt) }.forEach { appt ->
             val requestCode = (appt.id.toString() + "_today_reminder").hashCode()
             val intent = Intent(context, AppointmentReminderReceiver::class.java).apply {
+                putExtra(AppointmentReminderReceiver.EXTRA_TYPE, AppointmentReminderReceiver.TYPE_APPOINTMENT)
                 putExtra(AppointmentReminderReceiver.EXTRA_TITLE, appt.workSummary)
                 putExtra(AppointmentReminderReceiver.EXTRA_CLIENT, appt.clientName)
                 putExtra(AppointmentReminderReceiver.EXTRA_ADDRESS, appt.clientAddress)
